@@ -1,0 +1,139 @@
+
+export interface PropertyAddress {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+}
+
+export interface PropertyDetails {
+  yearBuilt: number;
+  bedrooms: number;
+  bathrooms: number;
+  sqFt: number;
+  lotSqFt?: number;
+  propertyType: string;
+}
+
+export interface PropertyOwner {
+  name: string;
+  mailingAddress?: string;
+}
+
+export interface AVMData {
+  amount: number;
+  estimatedRangeLow: number;
+  estimatedRangeHigh: number;
+  confidenceScore: number;
+  lastUpdated: string;
+}
+
+export interface AVMHistoryRecord {
+  eventDate: string;
+  amount: {
+    value: number;
+    high: number;
+    low: number;
+    scr: number; // confidence score
+    fsd: number; // forecast standard deviation
+  };
+}
+
+export interface LienSummary {
+  totalCount: number;
+  totalAmount: number;
+  lastRefiDate: string | null;
+}
+
+export interface TransactionEvent {
+  id: string;
+  recordingDate: string;
+  documentType: string;
+  lienPosition?: number;
+  originalAmount: number;
+  loanType?: string; // e.g., 'Conventional', 'FHA', 'VA'
+  lenderOrBuyerName: string; // Combined field for Lender or Buyer
+  sellerName?: string; // Specific for sales
+  term?: string; // e.g., '30 Years'
+  interestRate?: number;
+  status: string; // 'Open', 'Released', 'Foreclosed', 'Sold', etc.
+  documentNumber?: string;
+  eventCategory: 'Mortgage' | 'Sale';
+}
+
+export interface TaxRecord {
+  year: number;
+  assessedLandValue: number;
+  assessedImprovementValue: number;
+  totalAssessedValue: number;
+  taxableValue: number;
+  taxAmount: number;
+  status: 'Paid' | 'Delinquent';
+  documents: string[]; // URLs or IDs
+}
+
+export interface ExtendedPropertyDetails {
+  utilities: {
+    heatingFuel: string;
+    heatingType: string;
+  };
+  structure: {
+    effectiveYearBuilt?: number;
+    levels?: number; // stories
+    unitsCount?: number;
+    quality?: string;
+    condition?: string;
+    archStyle?: string;
+    wallType?: string;
+    view?: string;
+  };
+  rooms: {
+    roomsTotal?: number;
+    bathFixtures?: number;
+    bathsFull?: number;
+    bathsTotal?: number;
+    beds?: number;
+  };
+  interior: {
+    basementSize?: number;
+    fireplaceCount?: number;
+    fireplaceInd?: string;
+  };
+  parking: {
+    type?: string;
+    size?: number;
+  };
+  size: {
+    gross?: number;
+    groundFloor?: number;
+    living?: number;
+  };
+}
+
+export interface ActiveMortgage {
+  currentValue?: number;
+  originalAmount: number;
+  originationDate: string;
+  lender: string;
+}
+
+// The main Property object aggregated from different endpoints
+export interface Property {
+  id: number;
+  apn: string;
+  address: PropertyAddress;
+  owner: PropertyOwner;
+  details: PropertyDetails;
+  avm: AVMData;
+  avmHistory: AVMHistoryRecord[];
+  lienSummary: LienSummary;
+  transactionHistory: TransactionEvent[];
+  taxHistory: TaxRecord[];
+  extended: ExtendedPropertyDetails;
+  activeMortgage: ActiveMortgage;
+}
+
+export type SearchCriteria = 
+  | { type: 'address'; value: string }
+  | { type: 'apn'; value: string }
+  | { type: 'owner'; value: string };

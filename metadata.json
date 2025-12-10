@@ -1,0 +1,5 @@
+{
+  "name": "LoanOfficer Pro",
+  "description": "A professional dashboard for Loan Officers to access ATTOM property data, mortgage history, and tax records, enhanced with Gemini AI analysis.",
+  "requestFramePermissions": []
+}
