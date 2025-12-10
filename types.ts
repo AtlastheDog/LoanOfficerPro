@@ -1,7 +1,9 @@
 
+
 export interface PropertyAddress {
   street: string;
   city: string;
+  county?: string;
   state: string;
   zip: string;
 }
@@ -56,6 +58,7 @@ export interface TransactionEvent {
   sellerName?: string; // Specific for sales
   term?: string; // e.g., '30 Years'
   interestRate?: number;
+  interestRateMode?: string; // e.g., 'Fixed', 'Adjustable'
   status: string; // 'Open', 'Released', 'Foreclosed', 'Sold', etc.
   documentNumber?: string;
   eventCategory: 'Mortgage' | 'Sale';

@@ -1,9 +1,166 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, FileText, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, TrendingUp, ChevronDown, ChevronUp, Landmark, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Home, FileText, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, TrendingUp, ChevronDown, ChevronUp, Landmark, ExternalLink, FileSearch, User, Link2, ListChecks, Type, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { getPropertyDetail } from '../services/attomService';
-import { analyzePropertyRisks } from '../services/geminiService';
-import { Property, AVMHistoryRecord } from '../types';
+import { findDocumentSources } from '../services/geminiService';
+import { Property, AVMHistoryRecord, TransactionEvent } from '../types';
+
+// Simple Google Icon SVG component as it's not in lucide-react
+const GoogleIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 48 48" className="h-4 w-4">
+        <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C12.955 4 4 12.955 4 24s8.955 20 20 20s20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"></path>
+        <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C16.318 4 9.656 8.337 6.306 14.691z"></path>
+        <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.222 0-9.519-3.483-11.127-8.161l-6.522 5.025C9.505 39.556 16.227 44 24 44z"></path>
+        <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571l6.19 5.238C44.572 34.041 48 27.455 48 20c0-1.341-.138-2.65-.389-3.917z"></path>
+    </svg>
+);
+
+
+// --- AI Response Display Component ---
+const AiResponseDisplay: React.FC<{ content: string; propertyId: number }> = ({ content, propertyId }) => {
+    const [feedbackSubmitted, setFeedbackSubmitted] = useState<string | null>(null);
+
+    const handleFeedback = (rating: 'good' | 'bad') => {
+        console.log(`Feedback for Property ID ${propertyId}: ${rating}`);
+        console.log('AI Response:', content);
+        setFeedbackSubmitted(rating);
+    };
+
+    const parsedContent = useMemo(() => {
+        const portals: { title: string; query: string }[] = [];
+        let guide = { query: '', instructions: '', docTypes: [] as string[] };
+        
+        const queryRegex = /\[search_query:\s*"(.*?)"\]/;
+
+        const sections = content.split('### ');
+        
+        sections.forEach(section => {
+            if (section.startsWith('Key Portals')) {
+                const portalLines = section.split('\n').filter(line => line.startsWith('-'));
+                portalLines.forEach(line => {
+                    const titleMatch = line.match(/-\s*\*\*(.*?):\*\*/);
+                    const queryMatch = line.match(queryRegex);
+                    if (titleMatch && queryMatch) {
+                        portals.push({ title: titleMatch[1].trim(), query: queryMatch[1].trim() });
+                    }
+                });
+            } else if (section.startsWith('Owner Search Guide')) {
+                const instructionsRegex = /2\.\s*\*\*Search Instructions:\*\*\s*(.*)/;
+                const docTypesRegex = /3\.\s*\*\*Key Document Types:\*\*\s*(.*)/;
+
+                const queryMatch = section.match(queryRegex);
+                if (queryMatch) guide.query = queryMatch[1].trim();
+
+                const instructionsMatch = section.match(instructionsRegex);
+                if (instructionsMatch) guide.instructions = instructionsMatch[1].trim();
+                
+                const docTypesMatch = section.match(docTypesRegex);
+                if (docTypesMatch) guide.docTypes = docTypesMatch[1].split(',').map(s => s.trim().replace(/\*/g, ''));
+            }
+        });
+
+        return { portals, guide };
+    }, [content]);
+
+    const createGoogleSearchUrl = (query: string) => {
+        return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+    };
+
+    return (
+        <div className="bg-white p-6 rounded-lg border border-indigo-100 shadow-sm">
+            <div className="space-y-8">
+                {/* Key Portals */}
+                {parsedContent.portals.length > 0 && (
+                    <div>
+                        <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center space-x-2">
+                            <Landmark className="h-5 w-5 text-indigo-500" />
+                            <span>Key Portals Search</span>
+                        </h3>
+                        <div className="space-y-3">
+                            {parsedContent.portals.map((portal, index) => (
+                                <a href={createGoogleSearchUrl(portal.query)} key={index} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors group">
+                                    <div className="flex items-center space-x-3">
+                                       <GoogleIcon />
+                                       <span className="font-medium text-slate-700">{`Search for ${portal.title}`}</span>
+                                    </div>
+                                    <ExternalLink className="h-4 w-4 text-slate-400 group-hover:text-blue-600" />
+                                </a>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Owner Search Guide */}
+                {parsedContent.guide.query && (
+                    <div>
+                        <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center space-x-2">
+                            <User className="h-5 w-5 text-indigo-500" />
+                            <span>Owner Search Guide</span>
+                        </h3>
+                        <div className="space-y-4 text-sm">
+                             <div className="p-3 bg-slate-50 rounded-lg">
+                                <a href={createGoogleSearchUrl(parsedContent.guide.query)} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between group">
+                                    <div className="flex items-center space-x-3">
+                                        <GoogleIcon />
+                                        <span className="font-semibold text-blue-600 group-hover:underline">Launch Owner Name Search</span>
+                                    </div>
+                                    <ExternalLink className="h-4 w-4 text-slate-400 group-hover:text-blue-600" />
+                                </a>
+                            </div>
+                            <div className="p-3 bg-slate-50 rounded-lg">
+                                <div className="flex items-start space-x-3">
+                                    <ListChecks className="h-4 w-4 text-slate-500 mt-0.5 flex-shrink-0" />
+                                    <div>
+                                        <div className="text-slate-500 font-semibold">Instructions</div>
+                                        <p className="text-slate-800">{parsedContent.guide.instructions}</p>
+                                    </div>
+                                </div>
+                            </div>
+                             <div className="p-3 bg-slate-50 rounded-lg">
+                                 <div className="flex items-start space-x-3">
+                                     <Type className="h-4 w-4 text-slate-500 mt-0.5 flex-shrink-0" />
+                                     <div>
+                                         <div className="text-slate-500 font-semibold">Key Document Types</div>
+                                         <div className="flex flex-wrap gap-2 mt-2">
+                                             {parsedContent.guide.docTypes.map((type, i) => (
+                                                 <span key={i} className="bg-slate-200 text-slate-700 text-xs font-mono px-2 py-1 rounded">{type}</span>
+                                             ))}
+                                         </div>
+                                     </div>
+                                 </div>
+                             </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* Feedback Section */}
+            <div className="mt-8 pt-6 border-t border-slate-100 text-center">
+                {feedbackSubmitted ? (
+                    <div className="text-sm text-slate-500 font-medium animate-fade-in flex items-center justify-center space-x-2">
+                       <CheckCircle className="h-4 w-4 text-green-500"/>
+                       <span>Thank you for your feedback!</span>
+                    </div>
+                ) : (
+                    <div className="flex items-center justify-center space-x-4">
+                        <p className="text-sm font-medium text-slate-600">Was this guide helpful?</p>
+                        <div className="flex items-center space-x-2">
+                           <button onClick={() => handleFeedback('good')} className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-green-100 hover:text-green-700 text-slate-600 transition-colors">
+                               <ThumbsUp className="h-4 w-4"/>
+                               <span className="text-sm font-medium">Yes</span>
+                           </button>
+                           <button onClick={() => handleFeedback('bad')} className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 hover:text-red-700 text-slate-600 transition-colors">
+                               <ThumbsDown className="h-4 w-4"/>
+                               <span className="text-sm font-medium">No</span>
+                           </button>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
 
 const PropertyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -33,28 +190,33 @@ const PropertyDetailPage: React.FC = () => {
     fetchProperty();
   }, [id]);
 
-  const handleRunAiAnalysis = async () => {
+  // Sort transaction history by date descending
+  const sortedTransactionHistory = useMemo(() => {
+    if (!property) return [];
+    return [...property.transactionHistory]
+      .sort((a, b) => {
+        // Handle potential invalid date strings gracefully
+        const dateA = a.recordingDate ? new Date(a.recordingDate).getTime() : 0;
+        const dateB = b.recordingDate ? new Date(b.recordingDate).getTime() : 0;
+        if (isNaN(dateA) || isNaN(dateB)) return 0;
+        return dateB - dateA; // Descending
+      });
+  }, [property]);
+
+  const handleFindDocSources = async () => {
     if (!property) return;
     setAnalyzing(true);
     try {
-      const analysis = await analyzePropertyRisks(property);
+      // Pass the top 5 most recent transactions to the AI for more specific results
+      const analysis = await findDocumentSources(property, sortedTransactionHistory.slice(0, 5));
       setAiAnalysis(analysis);
     } catch (e) {
       console.error(e);
+      setAiAnalysis("An error occurred while trying to find document sources.");
     } finally {
       setAnalyzing(false);
     }
   };
-
-  // Sort transaction history by date descending (youngest first)
-  const sortedTransactionHistory = useMemo(() => {
-    if (!property) return [];
-    return [...property.transactionHistory].sort((a, b) => {
-      const dateA = new Date(a.recordingDate).getTime();
-      const dateB = new Date(b.recordingDate).getTime();
-      return dateB - dateA; // Descending
-    });
-  }, [property]);
 
   if (loading) {
     return (
@@ -94,6 +256,15 @@ const PropertyDetailPage: React.FC = () => {
   }
 
   const { extended } = property;
+
+  const formatLoanDetails = (item: TransactionEvent) => {
+      const parts = [];
+      if (item.term) parts.push(item.term);
+      if (item.loanType) parts.push(item.loanType);
+      if (item.interestRateMode) parts.push(`(${item.interestRateMode})`);
+      const result = parts.join(' / ');
+      return result.length > 0 ? result : '-';
+  };
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
@@ -221,34 +392,30 @@ const PropertyDetailPage: React.FC = () => {
         )}
       </div>
 
-      {/* Gemini AI Analysis Section */}
+      {/* Gemini AI Document Assistant Section */}
       <div className="bg-gradient-to-r from-indigo-50 to-blue-50 rounded-xl border border-indigo-100 p-6 shadow-sm">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center space-x-2">
-            <Sparkles className="h-6 w-6 text-indigo-600" />
-            <h2 className="text-xl font-bold text-indigo-900">AI Underwriting Assistant</h2>
+            <FileSearch className="h-6 w-6 text-indigo-600" />
+            <h2 className="text-xl font-bold text-indigo-900">AI Document Assistant</h2>
           </div>
           {!aiAnalysis && (
             <button 
-              onClick={handleRunAiAnalysis}
+              onClick={handleFindDocSources}
               disabled={analyzing}
               className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2"
             >
               {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              <span>{analyzing ? 'Analyzing...' : 'Generate Risk Analysis'}</span>
+              <span>{analyzing ? 'Searching...' : 'Start AI Search'}</span>
             </button>
           )}
         </div>
         
         {aiAnalysis ? (
-           <div className="prose prose-indigo max-w-none bg-white p-6 rounded-lg border border-indigo-100 shadow-sm">
-             <div className="whitespace-pre-line text-slate-800 leading-relaxed">
-               {aiAnalysis}
-             </div>
-           </div>
+           <AiResponseDisplay content={aiAnalysis} propertyId={property.id} />
         ) : (
           <p className="text-indigo-700/70 text-sm">
-            Click the button above to have Gemini analyze the mortgage and tax history for risks and opportunities.
+            Let Gemini generate targeted search queries to help you find official county records and documents for this property.
           </p>
         )}
       </div>
@@ -277,15 +444,15 @@ const PropertyDetailPage: React.FC = () => {
             <thead className="bg-slate-50 text-slate-900 font-semibold uppercase text-xs tracking-wider">
               <tr>
                 <th className="w-1/6 px-6 py-4 whitespace-nowrap">Recording Date</th>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Doc/Reason</th>
-                <th className="w-1/6 px-6 py-4 text-center whitespace-nowrap">Position</th>
+                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Event / Status</th>
+                <th className="w-1/6 px-6 py-4 text-center whitespace-nowrap">Lien Position</th>
                 <th className="w-1/6 px-6 py-4 text-right whitespace-nowrap">Amount</th>
                 <th className="w-1/6 px-6 py-4 whitespace-nowrap">Lender / Buyer</th>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Term / Type</th>
+                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Loan Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {sortedTransactionHistory.map((item) => (
+              {sortedTransactionHistory.slice(0, 8).map((item) => (
                 <tr key={item.id} className="hover:bg-slate-50 transition-colors group">
                   <td className="px-6 py-4 whitespace-nowrap font-medium text-slate-900 truncate">{item.recordingDate}</td>
                   <td className="px-6 py-4 truncate">
@@ -332,7 +499,7 @@ const PropertyDetailPage: React.FC = () => {
                     <div className="truncate" title={item.lenderOrBuyerName || 'Unknown'}>{item.lenderOrBuyerName || 'Unknown'}</div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap truncate">
-                    <div>{item.term || item.loanType || '-'}</div>
+                    <div title={formatLoanDetails(item)}>{formatLoanDetails(item)}</div>
                   </td>
                 </tr>
               ))}
