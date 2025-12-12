@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, FileText, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, TrendingUp, ChevronDown, ChevronUp, Landmark, ExternalLink, FileSearch, User, Link2, ListChecks, Type, ThumbsUp, ThumbsDown } from 'lucide-react';
-import { getPropertyDetail } from '../services/attomService';
+import { ArrowLeft, Home, FileText, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, Landmark, ExternalLink, FileSearch, User, Link2, ListChecks, Type, ThumbsUp, ThumbsDown, ShieldCheck, Calendar } from 'lucide-react';
+import { getPropertyProfile, getPropertyTransactions, getPropertyTax } from '../services/attomService';
 import { findDocumentSources } from '../services/geminiService';
-import { Property, AVMHistoryRecord, TransactionEvent } from '../types';
+import { Property, TransactionEvent } from '../types';
 
 // Simple Google Icon SVG component as it's not in lucide-react
 const GoogleIcon = () => (
@@ -21,8 +21,6 @@ const AiResponseDisplay: React.FC<{ content: string; propertyId: number }> = ({ 
     const [feedbackSubmitted, setFeedbackSubmitted] = useState<string | null>(null);
 
     const handleFeedback = (rating: 'good' | 'bad') => {
-        console.log(`Feedback for Property ID ${propertyId}: ${rating}`);
-        console.log('AI Response:', content);
         setFeedbackSubmitted(rating);
     };
 
@@ -169,7 +167,20 @@ const PropertyDetailPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  
+  // Accordion States
   const [isHomeDetailsOpen, setIsHomeDetailsOpen] = useState(false);
+  // Default to true for Open Mortgage Liens as data is eager-loaded
+  const [isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen] = useState(true);
+  const [isAllLiensOpen, setIsAllLiensOpen] = useState(false);
+  const [isTaxHistoryOpen, setIsTaxHistoryOpen] = useState(false);
+
+  // Lazy Loading Status States
+  // transactionsLoaded starts true now because we fetch them on init
+  const [transactionsLoaded, setTransactionsLoaded] = useState(true);
+  const [loadingTransactions, setLoadingTransactions] = useState(false);
+  const [taxLoaded, setTaxLoaded] = useState(false);
+  const [loadingTax, setLoadingTax] = useState(false);
 
   useEffect(() => {
     const fetchProperty = async () => {
@@ -177,8 +188,11 @@ const PropertyDetailPage: React.FC = () => {
         setLoading(true);
         setError(null);
         try {
-          const data = await getPropertyDetail(parseInt(id, 10));
+          // 1. Initial Load - Fetches Profile AND Transactions (Parallel)
+          const data = await getPropertyProfile(parseInt(id, 10));
           setProperty(data);
+          // Ensure we mark transactions as loaded so we don't try to fetch again
+          setTransactionsLoaded(true); 
         } catch (error: any) {
           console.error("Failed to load property", error);
           setError(error.message || "An unexpected error occurred while loading property details.");
@@ -190,25 +204,55 @@ const PropertyDetailPage: React.FC = () => {
     fetchProperty();
   }, [id]);
 
+  // Handler now just toggles UI state since data is eager loaded
+  const handleToggleTransactions = async (isOpenNow: boolean, setOpenState: (v: boolean) => void) => {
+    setOpenState(isOpenNow);
+    // Data is already loaded on mount, so no additional fetch logic required here.
+    // We keep the state variables (transactionsLoaded) for compatibility if we ever switch back.
+  };
+
+  const handleToggleTax = async (isOpenNow: boolean) => {
+      setIsTaxHistoryOpen(isOpenNow);
+      if (isOpenNow && !taxLoaded && property && !loadingTax) {
+          setLoadingTax(true);
+          try {
+              const data = await getPropertyTax(property.id);
+              setProperty(prev => prev ? ({ ...prev, taxHistory: data.taxHistory }) : null);
+              setTaxLoaded(true);
+          } catch(e) {
+              console.error("Failed to load tax", e);
+          } finally {
+              setLoadingTax(false);
+          }
+      }
+  };
+
   // Sort transaction history by date descending
   const sortedTransactionHistory = useMemo(() => {
     if (!property) return [];
     return [...property.transactionHistory]
       .sort((a, b) => {
-        // Handle potential invalid date strings gracefully
         const dateA = a.recordingDate ? new Date(a.recordingDate).getTime() : 0;
         const dateB = b.recordingDate ? new Date(b.recordingDate).getTime() : 0;
         if (isNaN(dateA) || isNaN(dateB)) return 0;
-        return dateB - dateA; // Descending
+        return dateB - dateA;
       });
+  }, [property]);
+
+  // Filter for Open Mortgage Liens
+  const openLiens = useMemo(() => {
+      if (!property) return [];
+      return property.transactionHistory
+          .filter(t => t.eventCategory === 'Mortgage' && t.status === 'Open')
+          .sort((a, b) => (a.lienPosition || 99) - (b.lienPosition || 99));
   }, [property]);
 
   const handleFindDocSources = async () => {
     if (!property) return;
     setAnalyzing(true);
     try {
-      // Pass the top 5 most recent transactions to the AI for more specific results
-      const analysis = await findDocumentSources(property, sortedTransactionHistory.slice(0, 5));
+      const txHistory = sortedTransactionHistory;
+      const analysis = await findDocumentSources(property, txHistory.slice(0, 5));
       setAiAnalysis(analysis);
     } catch (e) {
       console.error(e);
@@ -216,6 +260,23 @@ const PropertyDetailPage: React.FC = () => {
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const getOrdinalSuffix = (i: number) => {
+    const j = i % 10, k = i % 100;
+    if (j === 1 && k !== 11) return "st";
+    if (j === 2 && k !== 12) return "nd";
+    if (j === 3 && k !== 13) return "rd";
+    return "th";
+  };
+
+  const formatLoanDetails = (item: TransactionEvent) => {
+      const parts = [];
+      if (item.term) parts.push(item.term);
+      if (item.loanType) parts.push(item.loanType);
+      if (item.interestRateMode) parts.push(`(${item.interestRateMode})`);
+      const result = parts.join(' / ');
+      return result.length > 0 ? result : '-';
   };
 
   if (loading) {
@@ -246,25 +307,9 @@ const PropertyDetailPage: React.FC = () => {
     );
   }
 
-  if (!property) {
-    return (
-      <div className="text-center py-20">
-        <h2 className="text-2xl font-bold text-slate-700">Property Not Found</h2>
-        <Link to="/" className="text-blue-600 hover:underline mt-4 inline-block">Return to Search</Link>
-      </div>
-    );
-  }
+  if (!property) return null;
 
   const { extended } = property;
-
-  const formatLoanDetails = (item: TransactionEvent) => {
-      const parts = [];
-      if (item.term) parts.push(item.term);
-      if (item.loanType) parts.push(item.loanType);
-      if (item.interestRateMode) parts.push(`(${item.interestRateMode})`);
-      const result = parts.join(' / ');
-      return result.length > 0 ? result : '-';
-  };
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
@@ -274,7 +319,12 @@ const PropertyDetailPage: React.FC = () => {
           <ArrowLeft className="h-4 w-4 mr-1" />
           Back to Search
         </Link>
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 md:p-8">
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 md:p-8 relative overflow-hidden">
+          {property.meta?.isMock && (
+             <div className="absolute top-0 right-0 bg-yellow-100 text-yellow-800 text-xs font-bold px-3 py-1 rounded-bl-lg border-b border-l border-yellow-200">
+               DEMO DATA
+             </div>
+          )}
           <div className="flex flex-col md:flex-row md:items-start justify-between">
             <div>
               <h1 className="text-3xl font-extrabold text-slate-900">{property.address.street}</h1>
@@ -307,7 +357,12 @@ const PropertyDetailPage: React.FC = () => {
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <div className="text-slate-400 text-xs font-bold uppercase">Open Liens</div>
-              <div className="text-xl font-semibold text-slate-800">{property.lienSummary.totalCount}</div>
+              {/* If summary exists from basic profile (it might be 0 until fetched), we show it. 
+                  Actually, basic profile doesn't have open lien count, so it defaults to 0. 
+                  We can show '-' if not loaded yet to be precise. */}
+              <div className="text-xl font-semibold text-slate-800">
+                  {transactionsLoaded ? property.lienSummary.totalCount : '-'}
+              </div>
             </div>
           </div>
         </div>
@@ -392,6 +447,278 @@ const PropertyDetailPage: React.FC = () => {
         )}
       </div>
 
+      {/* Collapsible Open Mortgage Liens Section */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <button
+            onClick={() => handleToggleTransactions(!isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen)}
+            className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
+        >
+            <div className="flex items-center space-x-2">
+                <ShieldCheck className="h-5 w-5 text-blue-600" />
+                <h2 className="text-lg font-bold text-slate-900">Open Mortgage Liens</h2>
+            </div>
+            {isOpenMortgageLiensOpen ? <ChevronUp className="h-5 w-5 text-slate-500" /> : <ChevronDown className="h-5 w-5 text-slate-500" />}
+        </button>
+        
+        {isOpenMortgageLiensOpen && (
+            <div className="p-6 animate-fade-in">
+                {loadingTransactions ? (
+                    <div className="flex justify-center py-6 text-slate-500">
+                        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading mortgage details...
+                    </div>
+                ) : (
+                    <>
+                        {(!property.meta?.transactionDataAvailable && openLiens.length === 0) && (
+                            <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg">
+                                <div className="flex items-center space-x-3 text-amber-900 mb-1">
+                                    <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0" />
+                                    <span className="font-semibold">Mortgage & Transaction History Unavailable</span>
+                                </div>
+                                <p className="text-amber-800 text-sm ml-8">
+                                    We could not retrieve specific lien details for this property at this time.
+                                </p>
+                            </div>
+                        )}
+
+                        {openLiens.length === 0 && property.meta?.transactionDataAvailable && (
+                            <div className="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center space-x-3 text-slate-600 text-sm">
+                                <AlertCircle className="h-5 w-5 text-slate-400 flex-shrink-0" />
+                                <p>No active mortgage liens were detected. The fields below are displayed for reference purposes.</p>
+                            </div>
+                        )}
+                        
+                        <div className="grid gap-6 md:grid-cols-2">
+                            {(openLiens.length > 0 ? openLiens : [null]).map((lien, index) => (
+                                <div key={lien ? lien.id : 'placeholder'} className={`border border-slate-200 rounded-lg bg-white shadow-sm hover:shadow-md transition-shadow group overflow-hidden ${!lien ? 'opacity-70' : ''}`}>
+                                    <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex flex-col space-y-3">
+                                        <div className="flex justify-between items-start">
+                                            <div className="flex items-center space-x-2">
+                                                <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
+                                                    lien?.lienPosition === 1 
+                                                    ? 'bg-blue-50 text-blue-700 border-blue-100' 
+                                                    : (lien ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-slate-100 text-slate-500 border-slate-200')
+                                                }`}>
+                                                    {lien?.lienPosition ? `${lien.lienPosition}${getOrdinalSuffix(lien.lienPosition)} Position` : 'Primary Position (N/A)'}
+                                                </span>
+                                                <div className="flex items-center space-x-1 text-xs text-slate-500 font-medium">
+                                                    <Calendar className="h-3 w-3" />
+                                                    <span>Recorded Date: {lien?.recordingDate || '--'}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-0.5">Original Loan Amount</div>
+                                            <div className="text-2xl font-bold text-slate-900 tracking-tight">
+                                                {lien ? `$${lien.originalAmount.toLocaleString()}` : '--'}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="p-5 space-y-4">
+                                        <div>
+                                            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-1">Owner / Lender</div>
+                                            <div className="font-semibold text-slate-800 text-sm leading-snug">
+                                                {lien?.lenderOrBuyerName || '--'}
+                                            </div>
+                                        </div>
+                                        
+                                        <div className="grid grid-cols-3 gap-3 pt-2">
+                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Loan Type</div>
+                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.loanType}>
+                                                    {lien?.loanType || '--'}
+                                                </div>
+                                            </div>
+                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Interest Rate Type</div>
+                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.interestRateMode}>
+                                                    {lien?.interestRateMode || '--'}
+                                                </div>
+                                            </div>
+                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Term</div>
+                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.term}>
+                                                    {lien?.term || '--'}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </div>
+        )}
+      </div>
+
+      {/* Collapsible View all Liens and Sale History */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <button
+            onClick={() => handleToggleTransactions(!isAllLiensOpen, setIsAllLiensOpen)}
+            className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
+        >
+          <div className="flex items-center space-x-2">
+            <Activity className="h-5 w-5 text-blue-600" />
+            <h2 className="text-lg font-bold text-slate-900">View all Liens and Sale History</h2>
+          </div>
+          {isAllLiensOpen ? <ChevronUp className="h-5 w-5 text-slate-500" /> : <ChevronDown className="h-5 w-5 text-slate-500" />}
+        </button>
+        {isAllLiensOpen && (
+            <div className="overflow-x-auto animate-fade-in">
+              {loadingTransactions ? (
+                   <div className="flex justify-center py-6 text-slate-500 bg-white">
+                        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading full history...
+                   </div>
+              ) : (
+                <table className="w-full table-fixed text-left text-sm text-slate-600">
+                    <thead className="bg-slate-50 text-slate-900 font-semibold uppercase text-xs tracking-wider">
+                    <tr>
+                        <th className="w-1/6 px-6 py-4 whitespace-nowrap">Recording Date</th>
+                        <th className="w-1/6 px-6 py-4 whitespace-nowrap">Event / Status</th>
+                        <th className="w-1/6 px-6 py-4 text-center whitespace-nowrap">Lien Position</th>
+                        <th className="w-1/6 px-6 py-4 text-right whitespace-nowrap">Amount</th>
+                        <th className="w-1/6 px-6 py-4 whitespace-nowrap">Lender / Buyer</th>
+                        <th className="w-1/6 px-6 py-4 whitespace-nowrap">Loan Details</th>
+                    </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                    {sortedTransactionHistory.slice(0, 8).map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50 transition-colors group">
+                        <td className="px-6 py-4 whitespace-nowrap font-medium text-slate-900 truncate">{item.recordingDate}</td>
+                        <td className="px-6 py-4 truncate">
+                            <div className="flex flex-col">
+                                <div className="flex items-center space-x-2 truncate">
+                                <button 
+                                        className="text-blue-600 hover:text-blue-800 hover:underline font-bold text-left w-fit max-w-full truncate"
+                                        onClick={() => console.log('Doc view placeholder', item.id)}
+                                        title={item.documentType}
+                                    >
+                                        <span className="truncate">{item.documentType}</span>
+                                </button>
+                                {/* Badge for Sale vs Mortgage */}
+                                {item.eventCategory === 'Sale' && (
+                                    <span className="flex-shrink-0 px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-600 text-[10px] font-bold border border-blue-100">SALE</span>
+                                )}
+                                </div>
+                                
+                                <div className="flex items-center space-x-1 mt-1">
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide w-fit
+                                        ${item.status === 'Open' ? 'bg-emerald-100 text-emerald-800' : 
+                                        item.status === 'Sold' ? 'bg-indigo-100 text-indigo-800' :
+                                        item.status === 'Released' ? 'bg-slate-100 text-slate-500' : 
+                                        item.status === 'Foreclosed' ? 'bg-red-100 text-red-800' :
+                                        'bg-yellow-100 text-yellow-800'}`}>
+                                        {item.status}
+                                    </span>
+                                </div>
+                            </div>
+                        </td>
+                        <td className="px-6 py-4 text-center whitespace-nowrap">
+                            {item.lienPosition ? (
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
+                                    {item.lienPosition}
+                                </span>
+                            ) : (
+                                <span className="text-slate-300">-</span>
+                            )}
+                        </td>
+                        <td className="px-6 py-4 text-right font-medium text-slate-900 whitespace-nowrap">
+                            {item.originalAmount > 0 ? `$${item.originalAmount.toLocaleString()}` : '-'}
+                        </td>
+                        <td className="px-6 py-4 truncate">
+                            <div className="truncate" title={item.lenderOrBuyerName || 'Unknown'}>{item.lenderOrBuyerName || 'Unknown'}</div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap truncate">
+                            <div title={formatLoanDetails(item)}>{formatLoanDetails(item)}</div>
+                        </td>
+                        </tr>
+                    ))}
+                    {sortedTransactionHistory.length === 0 && (
+                        <tr>
+                        <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                            {property.meta?.transactionDataAvailable ? 'No transaction history available.' : 'Transaction history restricted by API Key.'}
+                        </td>
+                        </tr>
+                    )}
+                    </tbody>
+                </table>
+              )}
+            </div>
+        )}
+      </div>
+
+      {/* Collapsible Tax History */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <button
+            onClick={() => handleToggleTax(!isTaxHistoryOpen)}
+            className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
+        >
+          <div className="flex items-center space-x-2">
+            <DollarSign className="h-5 w-5 text-emerald-600" />
+            <h2 className="text-lg font-bold text-slate-900">Tax Assessment History</h2>
+          </div>
+          {isTaxHistoryOpen ? <ChevronUp className="h-5 w-5 text-slate-500" /> : <ChevronDown className="h-5 w-5 text-slate-500" />}
+        </button>
+        {isTaxHistoryOpen && (
+            <div className="overflow-x-auto animate-fade-in">
+              {loadingTax ? (
+                   <div className="flex justify-center py-6 text-slate-500 bg-white">
+                        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading tax records...
+                   </div>
+              ) : (
+                <table className="w-full text-left text-sm text-slate-600">
+                    <thead className="bg-slate-50 text-slate-900 font-semibold uppercase text-xs">
+                    <tr>
+                        <th className="px-6 py-4">Tax Year</th>
+                        <th className="px-6 py-4 text-right">Land Value</th>
+                        <th className="px-6 py-4 text-right">Improvement Value</th>
+                        <th className="px-6 py-4 text-right">Total Assessed</th>
+                        <th className="px-6 py-4 text-right">Tax Amount</th>
+                        <th className="px-6 py-4 text-center">Status</th>
+                        <th className="px-6 py-4 text-center">Documents</th>
+                    </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                    {property.taxHistory.map((record) => (
+                        <tr key={record.year} className="hover:bg-slate-50 transition-colors">
+                        <td className="px-6 py-4 font-bold text-slate-900">{record.year}</td>
+                        <td className="px-6 py-4 text-right">${record.assessedLandValue.toLocaleString()}</td>
+                        <td className="px-6 py-4 text-right">${record.assessedImprovementValue.toLocaleString()}</td>
+                        <td className="px-6 py-4 text-right font-medium text-slate-900">${record.totalAssessedValue.toLocaleString()}</td>
+                        <td className="px-6 py-4 text-right">${record.taxAmount.toLocaleString()}</td>
+                        <td className="px-6 py-4 text-center">
+                            <div className={`inline-flex items-center space-x-1 ${record.status === 'Paid' ? 'text-green-600' : 'text-red-600 font-bold'}`}>
+                                {record.status === 'Paid' ? <CheckCircle className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
+                                <span>{record.status}</span>
+                            </div>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                            {record.documents.length > 0 ? (
+                            <button className="text-blue-600 hover:text-blue-800 transition-colors inline-flex items-center space-x-1">
+                                <File className="h-4 w-4" />
+                                <span className="underline">View</span>
+                            </button>
+                            ) : (
+                            <span className="text-slate-300">-</span>
+                            )}
+                        </td>
+                        </tr>
+                    ))}
+                    {property.taxHistory.length === 0 && (
+                        <tr>
+                        <td colSpan={7} className="px-6 py-8 text-center text-slate-400">
+                            No tax history available or permissions restricted.
+                        </td>
+                        </tr>
+                    )}
+                    </tbody>
+                </table>
+              )}
+            </div>
+        )}
+      </div>
+
       {/* Gemini AI Document Assistant Section */}
       <div className="bg-gradient-to-r from-indigo-50 to-blue-50 rounded-xl border border-indigo-100 p-6 shadow-sm">
         <div className="flex items-center justify-between mb-4">
@@ -419,266 +746,8 @@ const PropertyDetailPage: React.FC = () => {
           </p>
         )}
       </div>
-
-      {/* Valuation History Chart */}
-      {property.avmHistory.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-           <div className="px-6 py-5 border-b border-slate-200 flex items-center space-x-2 bg-slate-50/50">
-             <TrendingUp className="h-5 w-5 text-purple-600" />
-             <h2 className="text-lg font-bold text-slate-900">Valuation History</h2>
-           </div>
-           <div className="p-6">
-              <ValuationChart history={property.avmHistory} />
-           </div>
-        </div>
-      )}
-
-      {/* Mortgage & Transaction History */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 flex items-center space-x-2 bg-slate-50/50">
-          <Activity className="h-5 w-5 text-blue-600" />
-          <h2 className="text-lg font-bold text-slate-900">Mortgage & Transaction History</h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full table-fixed text-left text-sm text-slate-600">
-            <thead className="bg-slate-50 text-slate-900 font-semibold uppercase text-xs tracking-wider">
-              <tr>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Recording Date</th>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Event / Status</th>
-                <th className="w-1/6 px-6 py-4 text-center whitespace-nowrap">Lien Position</th>
-                <th className="w-1/6 px-6 py-4 text-right whitespace-nowrap">Amount</th>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Lender / Buyer</th>
-                <th className="w-1/6 px-6 py-4 whitespace-nowrap">Loan Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {sortedTransactionHistory.slice(0, 8).map((item) => (
-                <tr key={item.id} className="hover:bg-slate-50 transition-colors group">
-                  <td className="px-6 py-4 whitespace-nowrap font-medium text-slate-900 truncate">{item.recordingDate}</td>
-                  <td className="px-6 py-4 truncate">
-                    <div className="flex flex-col">
-                        <div className="flex items-center space-x-2 truncate">
-                           <button 
-                                className="text-blue-600 hover:text-blue-800 hover:underline font-bold text-left w-fit max-w-full truncate"
-                                onClick={() => console.log('Doc view placeholder', item.id)}
-                                title={item.documentType}
-                            >
-                                <span className="truncate">{item.documentType}</span>
-                           </button>
-                           {/* Badge for Sale vs Mortgage */}
-                           {item.eventCategory === 'Sale' && (
-                               <span className="flex-shrink-0 px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-600 text-[10px] font-bold border border-blue-100">SALE</span>
-                           )}
-                        </div>
-                        
-                        <div className="flex items-center space-x-1 mt-1">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide w-fit
-                                ${item.status === 'Open' ? 'bg-emerald-100 text-emerald-800' : 
-                                item.status === 'Sold' ? 'bg-indigo-100 text-indigo-800' :
-                                item.status === 'Released' ? 'bg-slate-100 text-slate-500' : 
-                                item.status === 'Foreclosed' ? 'bg-red-100 text-red-800' :
-                                'bg-yellow-100 text-yellow-800'}`}>
-                                {item.status}
-                            </span>
-                        </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 text-center whitespace-nowrap">
-                    {item.lienPosition ? (
-                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
-                            {item.lienPosition}
-                        </span>
-                    ) : (
-                        <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4 text-right font-medium text-slate-900 whitespace-nowrap">
-                    {item.originalAmount > 0 ? `$${item.originalAmount.toLocaleString()}` : '-'}
-                  </td>
-                  <td className="px-6 py-4 truncate">
-                    <div className="truncate" title={item.lenderOrBuyerName || 'Unknown'}>{item.lenderOrBuyerName || 'Unknown'}</div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap truncate">
-                    <div title={formatLoanDetails(item)}>{formatLoanDetails(item)}</div>
-                  </td>
-                </tr>
-              ))}
-              {sortedTransactionHistory.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
-                    No transaction history available.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Tax History */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 flex items-center space-x-2 bg-slate-50/50">
-          <DollarSign className="h-5 w-5 text-emerald-600" />
-          <h2 className="text-lg font-bold text-slate-900">Tax Assessment History</h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-slate-600">
-            <thead className="bg-slate-50 text-slate-900 font-semibold uppercase text-xs">
-              <tr>
-                <th className="px-6 py-4">Tax Year</th>
-                <th className="px-6 py-4 text-right">Land Value</th>
-                <th className="px-6 py-4 text-right">Improvement Value</th>
-                <th className="px-6 py-4 text-right">Total Assessed</th>
-                <th className="px-6 py-4 text-right">Tax Amount</th>
-                <th className="px-6 py-4 text-center">Status</th>
-                <th className="px-6 py-4 text-center">Documents</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {property.taxHistory.map((record) => (
-                <tr key={record.year} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-6 py-4 font-bold text-slate-900">{record.year}</td>
-                  <td className="px-6 py-4 text-right">${record.assessedLandValue.toLocaleString()}</td>
-                  <td className="px-6 py-4 text-right">${record.assessedImprovementValue.toLocaleString()}</td>
-                  <td className="px-6 py-4 text-right font-medium text-slate-900">${record.totalAssessedValue.toLocaleString()}</td>
-                  <td className="px-6 py-4 text-right">${record.taxAmount.toLocaleString()}</td>
-                  <td className="px-6 py-4 text-center">
-                     <div className={`inline-flex items-center space-x-1 ${record.status === 'Paid' ? 'text-green-600' : 'text-red-600 font-bold'}`}>
-                        {record.status === 'Paid' ? <CheckCircle className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
-                        <span>{record.status}</span>
-                     </div>
-                  </td>
-                  <td className="px-6 py-4 text-center">
-                    {record.documents.length > 0 ? (
-                      <button className="text-blue-600 hover:text-blue-800 transition-colors inline-flex items-center space-x-1">
-                        <File className="h-4 w-4" />
-                        <span className="underline">View</span>
-                      </button>
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {property.taxHistory.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-6 py-8 text-center text-slate-400">
-                    No tax history available or permissions restricted.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
   );
-};
-
-// --- Custom Valuation Chart Component ---
-
-const ValuationChart: React.FC<{ history: AVMHistoryRecord[] }> = ({ history }) => {
-    // 1. Sort history by date (ascending)
-    const sortedData = useMemo(() => {
-        return [...history]
-          .sort((a, b) => new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime())
-          .filter(h => h.amount.value > 0); // Remove zero values
-    }, [history]);
-
-    if (sortedData.length < 2) {
-        return <div className="text-center py-10 text-slate-400">Not enough data to chart.</div>;
-    }
-
-    // 2. Determine bounds
-    const width = 800;
-    const height = 300;
-    const padding = 40;
-
-    const values = sortedData.map(d => d.amount.value);
-    const minValue = Math.min(...values) * 0.95; // 5% buffer
-    const maxValue = Math.max(...values) * 1.05;
-
-    // Helper to map coordinates
-    const getX = (index: number) => {
-        return padding + (index / (sortedData.length - 1)) * (width - 2 * padding);
-    };
-
-    const getY = (value: number) => {
-        const range = maxValue - minValue;
-        return height - padding - ((value - minValue) / range) * (height - 2 * padding);
-    };
-
-    // 3. Create Path
-    const points = sortedData.map((d, i) => `${getX(i)},${getY(d.amount.value)}`).join(' ');
-
-    return (
-        <div className="w-full overflow-x-auto">
-            <div className="min-w-[800px]">
-                <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="font-sans text-xs">
-                    {/* Gradients */}
-                    <defs>
-                        <linearGradient id="chartGradient" x1="0" x2="0" y1="0" y2="1">
-                            <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.2"/>
-                            <stop offset="100%" stopColor="#7c3aed" stopOpacity="0"/>
-                        </linearGradient>
-                    </defs>
-
-                    {/* Grid Lines (Y-Axis) */}
-                    {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
-                         const val = minValue + (maxValue - minValue) * tick;
-                         const y = getY(val);
-                         return (
-                            <g key={tick}>
-                                <line x1={padding} y1={y} x2={width - padding} y2={y} stroke="#e2e8f0" strokeDasharray="4 4" />
-                                <text x={padding - 10} y={y + 4} textAnchor="end" fill="#94a3b8">
-                                    ${(val / 1000).toFixed(0)}k
-                                </text>
-                            </g>
-                         );
-                    })}
-
-                    {/* Area Fill */}
-                    <path 
-                        d={`M${points.split(' ')[0].split(',')[0]},${height - padding} L${points} L${points.split(' ').pop()?.split(',')[0]},${height - padding} Z`} 
-                        fill="url(#chartGradient)" 
-                    />
-
-                    {/* Line */}
-                    <polyline points={points} fill="none" stroke="#7c3aed" strokeWidth="2.5" />
-
-                    {/* Dates (X-Axis) - Show sparse labels */}
-                    {sortedData.map((d, i) => {
-                        // Show every ~nth label to avoid crowding
-                        const interval = Math.ceil(sortedData.length / 6);
-                        if (i % interval === 0 || i === sortedData.length - 1) {
-                            return (
-                                <text key={i} x={getX(i)} y={height - 10} textAnchor="middle" fill="#64748b">
-                                    {new Date(d.eventDate).toLocaleDateString(undefined, { month: 'short', year: '2-digit' })}
-                                </text>
-                            );
-                        }
-                        return null;
-                    })}
-
-                    {/* Interactive Points / Tooltip simulation (just visible points for now) */}
-                    {sortedData.map((d, i) => (
-                        <circle 
-                            key={i} 
-                            cx={getX(i)} 
-                            cy={getY(d.amount.value)} 
-                            r="3" 
-                            fill="white" 
-                            stroke="#7c3aed" 
-                            strokeWidth="2"
-                            className="hover:r-5 transition-all cursor-crosshair"
-                        >
-                            <title>${d.amount.value.toLocaleString()} on {new Date(d.eventDate).toLocaleDateString()}</title>
-                        </circle>
-                    ))}
-                </svg>
-            </div>
-        </div>
-    );
 };
 
 export default PropertyDetailPage;

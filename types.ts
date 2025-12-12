@@ -134,9 +134,13 @@ export interface Property {
   taxHistory: TaxRecord[];
   extended: ExtendedPropertyDetails;
   activeMortgage: ActiveMortgage;
+  meta?: {
+    isMock?: boolean;
+    transactionDataAvailable?: boolean;
+  };
 }
 
 export type SearchCriteria = 
   | { type: 'address'; value: string }
-  | { type: 'apn'; value: string }
-  | { type: 'owner'; value: string };
+  | { type: 'apn'; value: string; state?: string; county?: string }
+  | { type: 'owner'; value: string; state?: string; county?: string };
