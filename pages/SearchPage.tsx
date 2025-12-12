@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, MapPin, Hash, User, Loader2, ArrowRight, AlertTriangle } from 'lucide-react';
+import { Search, MapPin, Hash, User, Loader2, ArrowRight, AlertTriangle, Copy, Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { searchProperties } from '../services/attomService';
 import { Property, SearchCriteria } from '../types';
@@ -32,6 +32,32 @@ const US_STATE_MAP: Record<string, string> = {
   "Oklahoma": "OK", "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC",
   "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX", "Utah": "UT", "Vermont": "VT",
   "Virginia": "VA", "Washington": "WA", "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY"
+};
+
+const ApnBadge = ({ apn }: { apn: string }) => {
+    const [copied, setCopied] = useState(false);
+    
+    const handleCopy = (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        navigator.clipboard.writeText(apn);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+    };
+
+    return (
+        <div 
+            className="flex items-center space-x-1 cursor-pointer hover:bg-slate-100 rounded px-1.5 py-0.5 -ml-1.5 transition-colors group/copy"
+            onClick={handleCopy}
+            title="Click to copy APN"
+        >
+            <Hash className="h-3 w-3" />
+            <span>APN: {apn}</span>
+            <span className="ml-1 text-slate-400 opacity-0 group-hover/copy:opacity-100 transition-opacity">
+                {copied ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3 hover:text-blue-600" />}
+            </span>
+        </div>
+    );
 };
 
 const SearchPage: React.FC = () => {
@@ -352,16 +378,16 @@ const SearchPage: React.FC = () => {
                 className="bg-white rounded-lg border border-slate-200 shadow-sm hover:shadow-md transition-shadow p-6 flex flex-col md:flex-row md:items-center justify-between group"
               >
                 <div className="flex-grow space-y-3 mb-4 md:mb-0">
-                  <div className="flex items-start justify-between">
-                    <div>
+                  <div>
+                    <div className="flex items-center gap-3 mb-1">
                         <h3 className="text-xl font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
                           {property.address.street}
                         </h3>
-                        <p className="text-slate-600">{property.address.city}, {property.address.state} {property.address.zip}</p>
+                        <span className="bg-slate-100 text-slate-600 text-[10px] font-bold px-2 py-0.5 rounded border border-slate-200 uppercase tracking-wider whitespace-nowrap">
+                            {property.details.propertyType || 'Residential'}
+                        </span>
                     </div>
-                    <span className="bg-slate-100 text-slate-600 text-xs font-bold px-2 py-1 rounded uppercase tracking-wider ml-4 whitespace-nowrap">
-                        {property.details.propertyType || 'Residential'}
-                    </span>
+                    <p className="text-slate-600">{property.address.city}, {property.address.state} {property.address.zip}</p>
                   </div>
                   
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-1">
@@ -388,10 +414,7 @@ const SearchPage: React.FC = () => {
                       <User className="h-3 w-3" />
                       <span className="truncate max-w-[200px]" title={property.owner.name}>{property.owner.name}</span>
                     </span>
-                    <span className="flex items-center space-x-1">
-                      <Hash className="h-3 w-3" />
-                      <span>APN: {property.apn}</span>
-                    </span>
+                    <ApnBadge apn={property.apn} />
                   </div>
 
                   {/* Transaction Badges (only if available) */}
