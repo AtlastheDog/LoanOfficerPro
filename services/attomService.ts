@@ -1,3 +1,5 @@
+
+
 import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord, LienSummary, ActiveMortgage } from '../types';
 
 // ---
@@ -281,6 +283,7 @@ const mapAttomResponseToProperty = (
   const summary = p.summary || {};
   const rooms = building.rooms || {};
   const size = building.size || {};
+  const lot = p.lot || {};
   
   const utilities = p.utilities || {};
   const interior = building.interior || {};
@@ -307,7 +310,8 @@ const mapAttomResponseToProperty = (
       },
       interior: { basementSize: interior.bsmtSize, fireplaceCount: interior.fplcCount, fireplaceInd: interior.fplcInd },
       parking: { type: parking.garageType || parking.prkgType, size: parking.prkgSize },
-      size: { gross: size.grossSize, groundFloor: size.groundFloorSize, living: size.livingSize }
+      size: { gross: size.grossSize, groundFloor: size.groundFloorSize, living: size.livingSize },
+      lot: { lotSizeSqFt: lot.lotSize1 || summary.lotSize1 || 0, lotSizeAcres: lot.lotSize2 || summary.lotSize2 || 0 }
   };
 
   const transactionHistory = processTransactions(transactionEventsJson, mortgageJson, saleJson);
@@ -388,9 +392,8 @@ const mapAttomResponseToProperty = (
 };
 
 const generateMockProperty = (id: number): Property => {
-    // ... existing mock implementation (omitted for brevity, assume unchanged logic) ...
-    // Note: In real implementation, this would be the same big object
-    return {
+    // Mock data needs to match the structure for consistent UI testing
+    const base = {
         id: id,
         apn: '999-999-999',
         address: { street: '1234 Mockingbird Lane', city: 'Mock City', county: 'Mock County', state: 'CA', zip: '90000' },
@@ -414,11 +417,13 @@ const generateMockProperty = (id: number): Property => {
           rooms: { roomsTotal: 8, bathFixtures: 10, bathsFull: 3, bathsTotal: 3, beds: 4 },
           interior: { basementSize: 0, fireplaceCount: 1, fireplaceInd: 'Y' },
           parking: { type: 'Garage', size: 440 },
-          size: { gross: 2500, groundFloor: 1250, living: 2500 }
+          size: { gross: 2500, groundFloor: 1250, living: 2500 },
+          lot: { lotSizeSqFt: 5000, lotSizeAcres: 0.11 }
         },
         activeMortgage: { currentValue: 500000, originalAmount: 500000, originationDate: '2021-06-15', lender: 'Mock Lender LLC' },
         meta: { isMock: true, transactionDataAvailable: true }
     };
+    return base as Property;
 };
 
 export const searchProperties = async (criteria: SearchCriteria): Promise<Property[]> => {
@@ -527,16 +532,19 @@ export const getPropertyProfile = async (id: number): Promise<Property | null> =
     // while keeping performance relatively high.
     // 1. Profile Data (Basic Details, AVM)
     // 2. Transaction Data (For accurate Open Liens count)
-    const [detailRes, transactionRes] = await Promise.all([
+    // 3. AVM Data (For accurate Valuation)
+    const [detailRes, transactionRes, avmRes] = await Promise.all([
         fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/expandedprofile', params)
             .catch(() => fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/basicprofile', params)),
         fetchAttom(ATTOM_TRANSACTION_API_BASE, '/allevents/detail', params)
-            .catch(() => null) // If transactions fail/restrict, we still show the profile
+            .catch(() => null), // If transactions fail/restrict, we still show the profile
+        fetchAttom(ATTOM_PROPERTY_API_BASE, '/attomavm/detail', params)
+            .catch(() => null)
     ]);
     
     return mapAttomResponseToProperty(
         detailRes, 
-        undefined, // avm (covered in profile)
+        avmRes, // Pass the specific AVM response
         undefined, // mortgage (covered in allevents)
         undefined, // tax (lazy loaded)
         undefined, // avm history (removed)

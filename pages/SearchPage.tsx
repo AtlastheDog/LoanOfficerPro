@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, MapPin, Hash, User, Loader2, ArrowRight, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -350,55 +351,63 @@ const SearchPage: React.FC = () => {
                 key={property.id}
                 className="bg-white rounded-lg border border-slate-200 shadow-sm hover:shadow-md transition-shadow p-6 flex flex-col md:flex-row md:items-center justify-between group"
               >
-                <div className="flex-grow space-y-2 mb-4 md:mb-0">
-                  <div className="flex items-start justify-between md:justify-start md:space-x-4">
-                    <h3 className="text-xl font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
-                      {property.address.street}
-                    </h3>
-                    {/* OPTIMIZATION: Only show AVM badge if we actually have data (avoids 0 or null display) */}
-                    {property.avm?.amount > 0 && (
-                        <span className="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded-full font-medium">
-                        AVM: ${property.avm.amount.toLocaleString()}
-                        </span>
-                    )}
+                <div className="flex-grow space-y-3 mb-4 md:mb-0">
+                  <div className="flex items-start justify-between">
+                    <div>
+                        <h3 className="text-xl font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                          {property.address.street}
+                        </h3>
+                        <p className="text-slate-600">{property.address.city}, {property.address.state} {property.address.zip}</p>
+                    </div>
+                    <span className="bg-slate-100 text-slate-600 text-xs font-bold px-2 py-1 rounded uppercase tracking-wider ml-4 whitespace-nowrap">
+                        {property.details.propertyType || 'Residential'}
+                    </span>
                   </div>
-                  <p className="text-slate-600">{property.address.city}, {property.address.state} {property.address.zip}</p>
                   
-                  <div className="flex flex-wrap gap-4 text-sm text-slate-500 mt-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-1">
+                      <div>
+                         <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Living Area</div>
+                         <div className="font-semibold text-slate-800 text-sm">{property.details.sqFt ? `${property.details.sqFt.toLocaleString()} sqft` : '-'}</div>
+                      </div>
+                      <div>
+                         <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Lot Size</div>
+                         <div className="font-semibold text-slate-800 text-sm">{property.extended?.lot?.lotSizeSqFt ? `${property.extended.lot.lotSizeSqFt.toLocaleString()} sqft` : '-'}</div>
+                      </div>
+                      <div>
+                         <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Bed / Bath</div>
+                         <div className="font-semibold text-slate-800 text-sm">{property.details.bedrooms || '-'} bd / {property.details.bathrooms || '-'} ba</div>
+                      </div>
+                      <div>
+                         <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Year Built</div>
+                         <div className="font-semibold text-slate-800 text-sm">{property.details.yearBuilt || '-'}</div>
+                      </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-4 text-xs text-slate-500 pt-2 border-t border-slate-50">
                     <span className="flex items-center space-x-1">
                       <User className="h-3 w-3" />
-                      <span>{property.owner.name}</span>
+                      <span className="truncate max-w-[200px]" title={property.owner.name}>{property.owner.name}</span>
                     </span>
-                    <span className="w-px h-4 bg-slate-300 hidden md:block"></span>
-                    <span>Built {property.details.yearBuilt || '-'}</span>
-                    <span className="w-px h-4 bg-slate-300 hidden md:block"></span>
-                    <span>{property.details.bedrooms || '-'} Bed / {property.details.bathrooms || '-'} Bath</span>
+                    <span className="flex items-center space-x-1">
+                      <Hash className="h-3 w-3" />
+                      <span>APN: {property.apn}</span>
+                    </span>
                   </div>
 
-                  {/* OPTIMIZATION: Only show transaction/stats badges if data was actually available/fetched */}
-                  <div className="flex flex-wrap gap-4 text-sm mt-3">
-                     {property.meta?.transactionDataAvailable ? (
-                        <>
-                            <div className="bg-slate-100 px-3 py-1 rounded text-slate-700">
-                                <span className="font-semibold">Last Refi:</span> {property.lienSummary.lastRefiDate || 'N/A'}
-                            </div>
-                            <div className="bg-slate-100 px-3 py-1 rounded text-slate-700">
-                                <span className="font-semibold">Liens:</span> {property.lienSummary.totalCount}
-                            </div>
-                        </>
-                     ) : (
-                        <div className="text-xs text-slate-400 italic mt-1 flex items-center">
-                           <ArrowRight className="h-3 w-3 mr-1" />
-                           View details for full financial data
+                  {/* Transaction Badges (only if available) */}
+                  {property.meta?.transactionDataAvailable && (
+                    <div className="flex flex-wrap gap-2 text-xs mt-1">
+                        <div className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded border border-blue-100">
+                            <strong>Liens:</strong> {property.lienSummary.totalCount}
                         </div>
-                     )}
-                  </div>
+                    </div>
+                  )}
                 </div>
 
-                <div className="md:pl-6 md:border-l md:border-slate-100">
+                <div className="md:pl-6 md:border-l md:border-slate-100 flex items-center">
                   <button 
                     onClick={() => navigate(`/property/${property.id}`)}
-                    className="w-full md:w-auto bg-white border-2 border-slate-200 hover:border-blue-500 hover:text-blue-600 text-slate-700 px-6 py-3 rounded-lg font-semibold transition-all flex items-center justify-center space-x-2"
+                    className="w-full md:w-auto bg-white border-2 border-slate-200 hover:border-blue-500 hover:text-blue-600 text-slate-700 px-6 py-3 rounded-lg font-semibold transition-all flex items-center justify-center space-x-2 whitespace-nowrap"
                   >
                     <span>View Details</span>
                     <ArrowRight className="h-4 w-4" />

@@ -111,6 +111,10 @@ export interface ExtendedPropertyDetails {
     groundFloor?: number;
     living?: number;
   };
+  lot: {
+    lotSizeSqFt?: number;
+    lotSizeAcres?: number;
+  };
 }
 
 export interface ActiveMortgage {
