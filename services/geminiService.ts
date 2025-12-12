@@ -1,4 +1,5 @@
-import { GoogleGenAI } from "@google/genai";
+
+import { GoogleGenAI, Type, Schema } from "@google/genai";
 import { Property, TransactionEvent } from "../types";
 
 // This service uses the Gemini API.
@@ -6,66 +7,125 @@ import { Property, TransactionEvent } from "../types";
 
 const apiKey = process.env.API_KEY;
 
-export const findDocumentSources = async (property: Property, recentTransactions: TransactionEvent[]): Promise<string> => {
+export interface UccAnalysisResult {
+  riskLevel: 'DETECTED' | 'HIGH' | 'MEDIUM' | 'LOW';
+  riskSummary: string;
+  potentialFilings: {
+    date: string;
+    description: string;
+    filingType: string;
+  }[];
+  searchGuide: {
+    authorityName: string;
+    searchUrlDescription: string;
+    searchQuery: string;
+    instructions: string;
+  };
+}
+
+export const analyzeUccRisk = async (property: Property, transactionHistory: TransactionEvent[]): Promise<UccAnalysisResult | null> => {
   if (!apiKey) {
     console.warn("Gemini API Key is missing.");
-    return "AI Assistant unavailable: Missing API Key.";
+    return null;
   }
 
   const ai = new GoogleGenAI({ apiKey });
 
-  // Construct a prompt to find document sources
+  // 1. Prepare Data for Context
+  // We filter specifically for document types that suggest UCCs (Fixture filings, Solar, HVAC, etc.)
+  const contextData = {
+    address: `${property.address.street}, ${property.address.city}, ${property.address.state}`,
+    owner: property.owner.name,
+    transactions: transactionHistory.map(t => ({
+      date: t.recordingDate,
+      type: t.documentType,
+      lender: t.lenderOrBuyerName,
+      amount: t.originalAmount
+    }))
+  };
+
   const prompt = `
-    You are an expert real estate paralegal assistant specializing in public records research.
-    Your task is to help a loan officer find official county websites by generating precise Google search queries.
-    You MUST NOT provide direct URLs, as you cannot verify them. Instead, provide a search query in the format [search_query: "your generated query here"].
+    You are an expert Commercial Loan Underwriter and Public Records Researcher.
+    Your goal is to:
+    1. Detect potential **UCC (Uniform Commercial Code) Liens** or **Fixture Filings** in the transaction history.
+    2. Act as a **Search Navigator** to guide the user to the exact online government portal for **${property.address.state}** where they can verify these liens.
 
-    ---
-    **Example of a High-Quality Response:**
+    Analyze the transaction history for: ${contextData.address}.
 
-    ### Key Portals
-    - **County Recorder/Clerk's Office:** [search_query: "Eagle County Colorado official records search"]
-    - **County Tax Assessor/Collector's Office:** [search_query: "Eagle County Colorado property tax assessor search"]
-    - **County GIS/Mapping Service:** [search_query: "Eagle County Colorado GIS property map"]
+    **Risk Logic:**
+    1. **DETECTED:** If you see "UCC", "FINANCING STATEMENT", "FIXTURE FILING", or "NOTICE OF SOLAR" in the document types.
+    2. **HIGH:** If you see lenders known for solar/green energy loans (e.g., "GoodLeap", "Mosaic", "SolarCity", "Sunrun", "PACE", "HERO", "Ygrene") even if the doc type is just "Deed of Trust".
+    3. **MEDIUM:** If there are recent small second mortgages or unreleased liens with ambiguous lender names.
+    4. **LOW:** If the history is clean or only contains standard institutional mortgages (Wells Fargo, Chase, etc.).
 
-    ### Owner Search Guide
-    1. **Primary Search Action:** [search_query: "Eagle County Colorado grantor grantee official records search"]
-    2. **Search Instructions:** "After finding the search portal, look for a 'Grantor/Grantee' or 'Name Search' option. Enter the owner's name, set a date range for the last 10 years, and search."
-    3. **Key Document Types:** DEED OF TRUST, GRANT DEED, LIEN, RELEASE OF LIEN, WARRANTY DEED, QUIT CLAIM DEED, FORECLOSURE
-    ---
+    **Search Guidance Logic:**
+    - You must leverage your knowledge of the **${property.address.state} Secretary of State (SOS)** or Department of Revenue website structure.
+    - Provide a 'searchQuery' that is highly specific to finding the *UCC Search Portal* for this specific state. Avoid generic queries.
+    - Example for CA: "California Secretary of State UCC Connect search"
+    - Example for TX: "Texas Secretary of State SOSDirect UCC search"
+    - Example for FL: "Florida Secured Transaction Registry UCC search"
+    - In 'instructions', mention the specific name of the system or buttons to look for (e.g., "Look for a link titled 'UCC Connect' or 'Business Search'").
 
-    Now, based on that example, generate a response for the following property:
-
-    **Property Location:**
-    - Address: ${property.address.street}, ${property.address.city}, ${property.address.state} ${property.address.zip}
-    - County: ${property.address.county || '(County not provided, please infer from city/state)'}
-    - Owner Name: ${property.owner.name}
-
-    Your response must be structured in two parts using specific headings and the [search_query: "..."] format:
-
-    ### Key Portals
-    Provide a bulleted list of search queries to find the main online resources:
-    - **County Recorder/Clerk's Office:** [search_query: "query to find the recorder's office"]
-    - **County Tax Assessor/Collector's Office:** [search_query: "query to find the tax assessor's office"]
-    - **County GIS/Mapping Service:** [search_query: "query to find the GIS portal"]
-
-    ### Owner Search Guide
-    Provide a step-by-step guide for searching for documents by the owner's name.
-    1. **Primary Search Action:** Provide the best search query to find the name search portal directly: [search_query: "query to find the official records name search page"]
-    2. **Search Instructions:** Give clear, concise instructions for using the portal once found.
-    3. **Key Document Types:** List the most important document types a loan officer should look for.
-
-    Format your entire response in clear, easy-to-read Markdown. Use the exact headings "### Key Portals" and "### Owner Search Guide".
+    **Output Requirement:**
+    Return a structured JSON object.
+    
+    Data to Analyze:
+    ${JSON.stringify(contextData.transactions, null, 2)}
   `;
+
+  const schema: Schema = {
+    type: Type.OBJECT,
+    properties: {
+      riskLevel: {
+        type: Type.STRING,
+        enum: ['DETECTED', 'HIGH', 'MEDIUM', 'LOW'],
+        description: 'The overall risk level of a UCC lien existing.',
+      },
+      riskSummary: {
+        type: Type.STRING,
+        description: 'A 1-2 sentence explanation of why this risk level was assigned.',
+      },
+      potentialFilings: {
+        type: Type.ARRAY,
+        description: 'List of specific transactions that triggered this flag.',
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING },
+            description: { type: Type.STRING, description: "Why this transaction is suspicious (e.g. 'Solar Lender found')" },
+            filingType: { type: Type.STRING, description: "The specific document type or Lender name found." }
+          }
+        }
+      },
+      searchGuide: {
+        type: Type.OBJECT,
+        description: 'Instructions on where to find the official UCC records for this specific state.',
+        properties: {
+          authorityName: { type: Type.STRING, description: "Official name of the state agency (e.g. 'California Secretary of State')." },
+          searchUrlDescription: { type: Type.STRING, description: "Description of the URL to look for." },
+          searchQuery: { type: Type.STRING, description: "A highly specific Google search query to find the state's UCC portal." },
+          instructions: { type: Type.STRING, description: "Specific navigation steps (e.g. 'Select Business Services > UCC Search')." }
+        }
+      }
+    },
+    required: ['riskLevel', 'riskSummary', 'searchGuide', 'potentialFilings']
+  };
 
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
       contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: schema
+      },
     });
-    return response.text || "Could not generate document source list.";
+
+    const text = response.text; // Fixed: accessing .text property directly, not as method
+    if (!text) return null;
+    return JSON.parse(text) as UccAnalysisResult;
   } catch (error) {
-    console.error("Gemini document source search failed:", error);
-    return "An error occurred while searching for document sources.";
+    console.error("Gemini UCC analysis failed:", error);
+    return null;
   }
 };

@@ -144,3 +144,18 @@ export type SearchCriteria =
   | { type: 'address'; value: string }
   | { type: 'apn'; value: string; state?: string; county?: string }
   | { type: 'owner'; value: string; state?: string; county?: string };
+
+// --- Authentication Types ---
+
+export interface User {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  createdAt: string;
+}
+
+export interface AuthResponse {
+  user: User;
+  token: string; // Mock token for now
+}

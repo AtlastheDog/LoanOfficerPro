@@ -1,11 +1,12 @@
+
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, FileText, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, Landmark, ExternalLink, FileSearch, User, Link2, ListChecks, Type, ThumbsUp, ThumbsDown, ShieldCheck, Calendar } from 'lucide-react';
-import { getPropertyProfile, getPropertyTransactions, getPropertyTax } from '../services/attomService';
-import { findDocumentSources } from '../services/geminiService';
+import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search } from 'lucide-react';
+import { getPropertyProfile, getPropertyTax } from '../services/attomService';
+import { analyzeUccRisk, UccAnalysisResult } from '../services/geminiService';
 import { Property, TransactionEvent } from '../types';
 
-// Simple Google Icon SVG component as it's not in lucide-react
+// Simple Google Icon SVG component
 const GoogleIcon = () => (
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 48 48" className="h-4 w-4">
         <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C12.955 4 4 12.955 4 24s8.955 20 20 20s20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"></path>
@@ -15,145 +16,119 @@ const GoogleIcon = () => (
     </svg>
 );
 
-
 // --- AI Response Display Component ---
-const AiResponseDisplay: React.FC<{ content: string; propertyId: number }> = ({ content, propertyId }) => {
-    const [feedbackSubmitted, setFeedbackSubmitted] = useState<string | null>(null);
-
-    const handleFeedback = (rating: 'good' | 'bad') => {
-        setFeedbackSubmitted(rating);
+const UccAnalysisDisplay: React.FC<{ result: UccAnalysisResult; propertyOwner: string }> = ({ result, propertyOwner }) => {
+    
+    const getRiskColor = (level: string) => {
+        switch(level) {
+            case 'DETECTED': return 'bg-red-100 text-red-800 border-red-200';
+            case 'HIGH': return 'bg-orange-100 text-orange-800 border-orange-200';
+            case 'MEDIUM': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+            case 'LOW': return 'bg-green-100 text-green-800 border-green-200';
+            default: return 'bg-slate-100 text-slate-800';
+        }
     };
 
-    const parsedContent = useMemo(() => {
-        const portals: { title: string; query: string }[] = [];
-        let guide = { query: '', instructions: '', docTypes: [] as string[] };
-        
-        const queryRegex = /\[search_query:\s*"(.*?)"\]/;
-
-        const sections = content.split('### ');
-        
-        sections.forEach(section => {
-            if (section.startsWith('Key Portals')) {
-                const portalLines = section.split('\n').filter(line => line.startsWith('-'));
-                portalLines.forEach(line => {
-                    const titleMatch = line.match(/-\s*\*\*(.*?):\*\*/);
-                    const queryMatch = line.match(queryRegex);
-                    if (titleMatch && queryMatch) {
-                        portals.push({ title: titleMatch[1].trim(), query: queryMatch[1].trim() });
-                    }
-                });
-            } else if (section.startsWith('Owner Search Guide')) {
-                const instructionsRegex = /2\.\s*\*\*Search Instructions:\*\*\s*(.*)/;
-                const docTypesRegex = /3\.\s*\*\*Key Document Types:\*\*\s*(.*)/;
-
-                const queryMatch = section.match(queryRegex);
-                if (queryMatch) guide.query = queryMatch[1].trim();
-
-                const instructionsMatch = section.match(instructionsRegex);
-                if (instructionsMatch) guide.instructions = instructionsMatch[1].trim();
-                
-                const docTypesMatch = section.match(docTypesRegex);
-                if (docTypesMatch) guide.docTypes = docTypesMatch[1].split(',').map(s => s.trim().replace(/\*/g, ''));
-            }
-        });
-
-        return { portals, guide };
-    }, [content]);
+    const getRiskIcon = (level: string) => {
+        switch(level) {
+            case 'DETECTED': 
+            case 'HIGH': return <AlertCircle className="h-5 w-5" />;
+            case 'MEDIUM': return <AlertTriangle className="h-5 w-5" />;
+            case 'LOW': return <CheckCircle className="h-5 w-5" />;
+            default: return <Activity className="h-5 w-5" />;
+        }
+    };
 
     const createGoogleSearchUrl = (query: string) => {
         return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
     };
 
     return (
-        <div className="bg-white p-6 rounded-lg border border-indigo-100 shadow-sm">
-            <div className="space-y-8">
-                {/* Key Portals */}
-                {parsedContent.portals.length > 0 && (
+        <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+            {/* Header */}
+            <div className="p-6 border-b border-slate-100 flex items-start justify-between bg-gradient-to-r from-slate-50 to-white">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
+                        <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                        <span>UCC Lien Intelligence</span>
+                    </h3>
+                    <p className="text-sm text-slate-500 mt-1">Analysis of fixture filings & state-level lien risk.</p>
+                </div>
+                <div className={`px-4 py-2 rounded-full border flex items-center space-x-2 font-bold text-sm ${getRiskColor(result.riskLevel)}`}>
+                    {getRiskIcon(result.riskLevel)}
+                    <span>{result.riskLevel === 'DETECTED' ? 'LIEN DETECTED' : `${result.riskLevel} RISK`}</span>
+                </div>
+            </div>
+
+            <div className="p-6 space-y-6">
+                
+                {/* Summary */}
+                <div className="bg-slate-50 p-4 rounded-lg text-sm text-slate-700 leading-relaxed border border-slate-100">
+                    <span className="font-semibold text-slate-900">Analysis: </span>
+                    {result.riskSummary}
+                </div>
+
+                {/* Evidence Table */}
+                {result.potentialFilings.length > 0 && (
                     <div>
-                        <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center space-x-2">
-                            <Landmark className="h-5 w-5 text-indigo-500" />
-                            <span>Key Portals Search</span>
-                        </h3>
-                        <div className="space-y-3">
-                            {parsedContent.portals.map((portal, index) => (
-                                <a href={createGoogleSearchUrl(portal.query)} key={index} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors group">
-                                    <div className="flex items-center space-x-3">
-                                       <GoogleIcon />
-                                       <span className="font-medium text-slate-700">{`Search for ${portal.title}`}</span>
+                        <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Detected Risk Factors</h4>
+                        <div className="space-y-2">
+                            {result.potentialFilings.map((filing, idx) => (
+                                <div key={idx} className="flex items-start space-x-3 p-3 bg-red-50/50 border border-red-100 rounded-md">
+                                    <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 flex-shrink-0" />
+                                    <div className="text-sm">
+                                        <div className="font-semibold text-red-900">{filing.filingType}</div>
+                                        <div className="text-red-700">{filing.description}</div>
+                                        <div className="text-xs text-red-500 mt-1">Recorded: {filing.date || 'Unknown'}</div>
                                     </div>
-                                    <ExternalLink className="h-4 w-4 text-slate-400 group-hover:text-blue-600" />
-                                </a>
+                                </div>
                             ))}
                         </div>
                     </div>
                 )}
 
-                {/* Owner Search Guide */}
-                {parsedContent.guide.query && (
-                    <div>
-                        <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center space-x-2">
-                            <User className="h-5 w-5 text-indigo-500" />
-                            <span>Owner Search Guide</span>
-                        </h3>
-                        <div className="space-y-4 text-sm">
-                             <div className="p-3 bg-slate-50 rounded-lg">
-                                <a href={createGoogleSearchUrl(parsedContent.guide.query)} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between group">
-                                    <div className="flex items-center space-x-3">
+                {/* Action Plan */}
+                <div>
+                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Verification Action Plan</h4>
+                    <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
+                        {/* Step 1: Search */}
+                        <div className="p-4 hover:bg-slate-50 transition-colors">
+                            <div className="flex items-start space-x-3">
+                                <div className="bg-blue-100 p-1.5 rounded text-blue-600 font-bold text-xs mt-0.5">1</div>
+                                <div className="flex-grow">
+                                    <div className="text-sm font-semibold text-slate-900 mb-1">Locate State Registry</div>
+                                    <p className="text-sm text-slate-600 mb-2">
+                                        Navigate to the {result.searchGuide.authorityName}.
+                                    </p>
+                                    <a 
+                                        href={createGoogleSearchUrl(result.searchGuide.searchQuery)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center space-x-2 text-sm text-blue-600 hover:text-blue-800 font-medium bg-blue-50 px-3 py-1.5 rounded-md transition-colors"
+                                    >
                                         <GoogleIcon />
-                                        <span className="font-semibold text-blue-600 group-hover:underline">Launch Owner Name Search</span>
-                                    </div>
-                                    <ExternalLink className="h-4 w-4 text-slate-400 group-hover:text-blue-600" />
-                                </a>
+                                        <span>Search: "{result.searchGuide.searchQuery}"</span>
+                                        <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                </div>
                             </div>
-                            <div className="p-3 bg-slate-50 rounded-lg">
-                                <div className="flex items-start space-x-3">
-                                    <ListChecks className="h-4 w-4 text-slate-500 mt-0.5 flex-shrink-0" />
-                                    <div>
-                                        <div className="text-slate-500 font-semibold">Instructions</div>
-                                        <p className="text-slate-800">{parsedContent.guide.instructions}</p>
+                        </div>
+
+                        {/* Step 2: Instructions */}
+                        <div className="p-4 hover:bg-slate-50 transition-colors">
+                            <div className="flex items-start space-x-3">
+                                <div className="bg-slate-200 p-1.5 rounded text-slate-600 font-bold text-xs mt-0.5">2</div>
+                                <div>
+                                    <div className="text-sm font-semibold text-slate-900 mb-1">Perform Debtor Search</div>
+                                    <p className="text-sm text-slate-600">{result.searchGuide.instructions}</p>
+                                    <div className="mt-2 text-xs font-mono bg-slate-100 p-2 rounded text-slate-700">
+                                        Search Term: <span className="font-bold select-all">{propertyOwner}</span>
                                     </div>
                                 </div>
                             </div>
-                             <div className="p-3 bg-slate-50 rounded-lg">
-                                 <div className="flex items-start space-x-3">
-                                     <Type className="h-4 w-4 text-slate-500 mt-0.5 flex-shrink-0" />
-                                     <div>
-                                         <div className="text-slate-500 font-semibold">Key Document Types</div>
-                                         <div className="flex flex-wrap gap-2 mt-2">
-                                             {parsedContent.guide.docTypes.map((type, i) => (
-                                                 <span key={i} className="bg-slate-200 text-slate-700 text-xs font-mono px-2 py-1 rounded">{type}</span>
-                                             ))}
-                                         </div>
-                                     </div>
-                                 </div>
-                             </div>
                         </div>
                     </div>
-                )}
-            </div>
-
-            {/* Feedback Section */}
-            <div className="mt-8 pt-6 border-t border-slate-100 text-center">
-                {feedbackSubmitted ? (
-                    <div className="text-sm text-slate-500 font-medium animate-fade-in flex items-center justify-center space-x-2">
-                       <CheckCircle className="h-4 w-4 text-green-500"/>
-                       <span>Thank you for your feedback!</span>
-                    </div>
-                ) : (
-                    <div className="flex items-center justify-center space-x-4">
-                        <p className="text-sm font-medium text-slate-600">Was this guide helpful?</p>
-                        <div className="flex items-center space-x-2">
-                           <button onClick={() => handleFeedback('good')} className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-green-100 hover:text-green-700 text-slate-600 transition-colors">
-                               <ThumbsUp className="h-4 w-4"/>
-                               <span className="text-sm font-medium">Yes</span>
-                           </button>
-                           <button onClick={() => handleFeedback('bad')} className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 hover:text-red-700 text-slate-600 transition-colors">
-                               <ThumbsDown className="h-4 w-4"/>
-                               <span className="text-sm font-medium">No</span>
-                           </button>
-                        </div>
-                    </div>
-                )}
+                </div>
             </div>
         </div>
     );
@@ -165,18 +140,17 @@ const PropertyDetailPage: React.FC = () => {
   const [property, setProperty] = useState<Property | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
-  const [analyzing, setAnalyzing] = useState(false);
+  
+  // UCC Analysis State
+  const [uccAnalysis, setUccAnalysis] = useState<UccAnalysisResult | null>(null);
+  const [analyzingUcc, setAnalyzingUcc] = useState(false);
   
   // Accordion States
   const [isHomeDetailsOpen, setIsHomeDetailsOpen] = useState(false);
-  // Default to true for Open Mortgage Liens as data is eager-loaded
   const [isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen] = useState(true);
   const [isAllLiensOpen, setIsAllLiensOpen] = useState(false);
   const [isTaxHistoryOpen, setIsTaxHistoryOpen] = useState(false);
 
-  // Lazy Loading Status States
-  // transactionsLoaded starts true now because we fetch them on init
   const [transactionsLoaded, setTransactionsLoaded] = useState(true);
   const [loadingTransactions, setLoadingTransactions] = useState(false);
   const [taxLoaded, setTaxLoaded] = useState(false);
@@ -188,10 +162,8 @@ const PropertyDetailPage: React.FC = () => {
         setLoading(true);
         setError(null);
         try {
-          // 1. Initial Load - Fetches Profile AND Transactions (Parallel)
           const data = await getPropertyProfile(parseInt(id, 10));
           setProperty(data);
-          // Ensure we mark transactions as loaded so we don't try to fetch again
           setTransactionsLoaded(true); 
         } catch (error: any) {
           console.error("Failed to load property", error);
@@ -204,11 +176,8 @@ const PropertyDetailPage: React.FC = () => {
     fetchProperty();
   }, [id]);
 
-  // Handler now just toggles UI state since data is eager loaded
   const handleToggleTransactions = async (isOpenNow: boolean, setOpenState: (v: boolean) => void) => {
     setOpenState(isOpenNow);
-    // Data is already loaded on mount, so no additional fetch logic required here.
-    // We keep the state variables (transactionsLoaded) for compatibility if we ever switch back.
   };
 
   const handleToggleTax = async (isOpenNow: boolean) => {
@@ -227,7 +196,6 @@ const PropertyDetailPage: React.FC = () => {
       }
   };
 
-  // Sort transaction history by date descending
   const sortedTransactionHistory = useMemo(() => {
     if (!property) return [];
     return [...property.transactionHistory]
@@ -239,7 +207,6 @@ const PropertyDetailPage: React.FC = () => {
       });
   }, [property]);
 
-  // Filter for Open Mortgage Liens
   const openLiens = useMemo(() => {
       if (!property) return [];
       return property.transactionHistory
@@ -247,18 +214,17 @@ const PropertyDetailPage: React.FC = () => {
           .sort((a, b) => (a.lienPosition || 99) - (b.lienPosition || 99));
   }, [property]);
 
-  const handleFindDocSources = async () => {
+  const handleAnalyzeUcc = async () => {
     if (!property) return;
-    setAnalyzing(true);
+    setAnalyzingUcc(true);
     try {
-      const txHistory = sortedTransactionHistory;
-      const analysis = await findDocumentSources(property, txHistory.slice(0, 5));
-      setAiAnalysis(analysis);
+      // Pass the full transaction history for deep analysis
+      const analysis = await analyzeUccRisk(property, sortedTransactionHistory);
+      setUccAnalysis(analysis);
     } catch (e) {
       console.error(e);
-      setAiAnalysis("An error occurred while trying to find document sources.");
     } finally {
-      setAnalyzing(false);
+      setAnalyzingUcc(false);
     }
   };
 
@@ -357,9 +323,6 @@ const PropertyDetailPage: React.FC = () => {
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <div className="text-slate-400 text-xs font-bold uppercase">Open Liens</div>
-              {/* If summary exists from basic profile (it might be 0 until fetched), we show it. 
-                  Actually, basic profile doesn't have open lien count, so it defaults to 0. 
-                  We can show '-' if not loaded yet to be precise. */}
               <div className="text-xl font-semibold text-slate-800">
                   {transactionsLoaded ? property.lienSummary.totalCount : '-'}
               </div>
@@ -468,25 +431,6 @@ const PropertyDetailPage: React.FC = () => {
                     </div>
                 ) : (
                     <>
-                        {(!property.meta?.transactionDataAvailable && openLiens.length === 0) && (
-                            <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg">
-                                <div className="flex items-center space-x-3 text-amber-900 mb-1">
-                                    <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0" />
-                                    <span className="font-semibold">Mortgage & Transaction History Unavailable</span>
-                                </div>
-                                <p className="text-amber-800 text-sm ml-8">
-                                    We could not retrieve specific lien details for this property at this time.
-                                </p>
-                            </div>
-                        )}
-
-                        {openLiens.length === 0 && property.meta?.transactionDataAvailable && (
-                            <div className="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center space-x-3 text-slate-600 text-sm">
-                                <AlertCircle className="h-5 w-5 text-slate-400 flex-shrink-0" />
-                                <p>No active mortgage liens were detected. The fields below are displayed for reference purposes.</p>
-                            </div>
-                        )}
-                        
                         <div className="grid gap-6 md:grid-cols-2">
                             {(openLiens.length > 0 ? openLiens : [null]).map((lien, index) => (
                                 <div key={lien ? lien.id : 'placeholder'} className={`border border-slate-200 rounded-lg bg-white shadow-sm hover:shadow-md transition-shadow group overflow-hidden ${!lien ? 'opacity-70' : ''}`}>
@@ -719,32 +663,43 @@ const PropertyDetailPage: React.FC = () => {
         )}
       </div>
 
-      {/* Gemini AI Document Assistant Section */}
-      <div className="bg-gradient-to-r from-indigo-50 to-blue-50 rounded-xl border border-indigo-100 p-6 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center space-x-2">
-            <FileSearch className="h-6 w-6 text-indigo-600" />
-            <h2 className="text-xl font-bold text-indigo-900">AI Document Assistant</h2>
-          </div>
-          {!aiAnalysis && (
-            <button 
-              onClick={handleFindDocSources}
-              disabled={analyzing}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2"
-            >
-              {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              <span>{analyzing ? 'Searching...' : 'Start AI Search'}</span>
-            </button>
-          )}
+      {/* UCC Intelligence Section - Moved to Bottom */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="p-6">
+            <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center space-x-2">
+                    <FileSearch className="h-6 w-6 text-indigo-600" />
+                    <h2 className="text-xl font-bold text-slate-900">UCC Lien Assistant</h2>
+                </div>
+                {!uccAnalysis && (
+                    <button 
+                        onClick={handleAnalyzeUcc}
+                        disabled={analyzingUcc}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2 shadow-sm"
+                    >
+                        {analyzingUcc ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                        <span>{analyzingUcc ? 'Analyzing Records...' : 'Scan for UCC Liens'}</span>
+                    </button>
+                )}
+            </div>
+
+            {uccAnalysis ? (
+                <UccAnalysisDisplay result={uccAnalysis} propertyOwner={property.owner.name} />
+            ) : (
+                <div className="bg-indigo-50/50 rounded-lg border border-indigo-100 p-6 flex flex-col md:flex-row items-center md:space-x-6 text-center md:text-left">
+                    <div className="bg-white p-3 rounded-full shadow-sm mb-4 md:mb-0">
+                        <Search className="h-6 w-6 text-indigo-500" />
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-indigo-900">Why Check for UCC Liens?</h3>
+                        <p className="text-indigo-800/80 text-sm mt-1 max-w-xl">
+                            Uniform Commercial Code (UCC) liens for solar panels, HVAC systems, or water filtration can cloud title and delay closing. 
+                            Our AI scans transaction history for "hidden" fixture filings and guides you to the correct state registry.
+                        </p>
+                    </div>
+                </div>
+            )}
         </div>
-        
-        {aiAnalysis ? (
-           <AiResponseDisplay content={aiAnalysis} propertyId={property.id} />
-        ) : (
-          <p className="text-indigo-700/70 text-sm">
-            Let Gemini generate targeted search queries to help you find official county records and documents for this property.
-          </p>
-        )}
       </div>
     </div>
   );
