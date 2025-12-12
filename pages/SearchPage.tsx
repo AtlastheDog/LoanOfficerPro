@@ -1,9 +1,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, MapPin, Hash, User, Loader2, ArrowRight, AlertTriangle, Copy, Check } from 'lucide-react';
+import { Search, MapPin, Hash, Loader2, ArrowRight, AlertTriangle, Copy, Check, Lock, User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { searchProperties } from '../services/attomService';
 import { Property, SearchCriteria } from '../types';
+import { useAuth } from '../context/AuthContext';
 
 interface AddressSuggestion {
   place_id: number;
@@ -62,17 +63,12 @@ const ApnBadge = ({ apn }: { apn: string }) => {
 
 const SearchPage: React.FC = () => {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'address' | 'apn' | 'owner'>('address');
+  const { refreshUser } = useAuth();
+  const [activeTab, setActiveTab] = useState<'address' | 'apn'>('address');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Property[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [ownerState, setOwnerState] = useState('');
-  const [ownerCounty, setOwnerCounty] = useState('');
-  
-  // Independent state/county for APN to prevent state collision when switching tabs
-  const [apnState, setApnState] = useState('');
-  const [apnCounty, setApnCounty] = useState('');
 
   // Autocomplete state
   const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
@@ -125,9 +121,6 @@ const SearchPage: React.FC = () => {
       setQuery(''); 
       setSuggestions([]); 
       setError(null); 
-      setOwnerCounty('');
-      setApnCounty('');
-      // We keep State selections as they are often sticky
   };
 
   const handleSelectSuggestion = (suggestion: AddressSuggestion) => {
@@ -167,25 +160,6 @@ const SearchPage: React.FC = () => {
     e.preventDefault();
     if (!query.trim()) return;
 
-    if (activeTab === 'owner') {
-        if (!ownerState) {
-            setError("Please select a state for owner search to narrow down results.");
-            return;
-        }
-        if (!ownerCounty) {
-            setError("Please enter a County. ATTOM data is organized by county recorder records.");
-            return;
-        }
-    }
-
-    if (activeTab === 'apn' && !query.includes(',')) {
-        // If they haven't provided a zip in the input string (e.g. "123, 90210")
-        // Then we strongly suggest checking state/county
-        if (!apnState && !apnCounty) {
-           // We don't block it because raw APN search *can* work sometimes, but we warn if no results
-        }
-    }
-
     // Close suggestions if open
     setShowSuggestions(false);
 
@@ -195,23 +169,30 @@ const SearchPage: React.FC = () => {
     try {
       const criteria: SearchCriteria = { 
           type: activeTab, 
-          value: query,
-          state: activeTab === 'owner' ? ownerState : (activeTab === 'apn' ? apnState : undefined),
-          county: activeTab === 'owner' ? ownerCounty : (activeTab === 'apn' ? apnCounty : undefined)
+          value: query
       };
       
       const data = await searchProperties(criteria);
+      
+      // If we got here, search succeeded. Refresh usage count.
+      refreshUser();
+      
       setResults(data);
       if (data.length === 0) {
           if (activeTab === 'apn') {
-              setError("No properties found for this APN. Try providing the County or Zip Code, or try variations of the APN format (with or without dashes).");
+              setError("No properties found for this APN. Try providing the County or Zip Code (e.g. '123-456, 90210').");
           } else {
-              setError("No properties found matching your criteria. Ensure the State and County are correct.");
+              setError("No properties found matching your criteria. Ensure the address format is correct.");
           }
       }
     } catch (err: any) {
       console.error(err);
-      setError(err.message || "An error occurred during search. Please check your internet connection or API key.");
+      // Check for limit error specifically
+      if (err.message && err.message.includes("Limit Exceeded")) {
+          setError(err.message);
+      } else {
+          setError(err.message || "An error occurred during search. Please check your internet connection or API key.");
+      }
     } finally {
       setLoading(false);
     }
@@ -239,21 +220,12 @@ const SearchPage: React.FC = () => {
           </button>
           <button
             onClick={() => { setActiveTab('apn'); resetForm(); }}
-            className={`flex-1 py-4 text-sm font-semibold flex items-center justify-center space-x-2 transition-colors ${
+            className={`flex-1 py-4 text-sm font-semibold flex items-center justify-center space-x-2 transition-colors last:rounded-tr-xl ${
               activeTab === 'apn' ? 'bg-white text-blue-600 border-t-2 border-t-blue-600' : 'text-slate-500 hover:text-slate-700'
             }`}
           >
             <Hash className="h-4 w-4" />
             <span>APN</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab('owner'); resetForm(); }}
-            className={`flex-1 py-4 text-sm font-semibold flex items-center justify-center space-x-2 transition-colors last:rounded-tr-xl ${
-              activeTab === 'owner' ? 'bg-white text-blue-600 border-t-2 border-t-blue-600' : 'text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            <User className="h-4 w-4" />
-            <span>Owner Name</span>
           </button>
         </div>
 
@@ -261,36 +233,6 @@ const SearchPage: React.FC = () => {
         <div className="p-8 relative" ref={wrapperRef}>
           <form onSubmit={handleSearch} className="relative z-20">
             <div className="flex items-center relative">
-              
-              {/* State & County Inputs (Used for BOTH Owner and APN tabs now) */}
-              {(activeTab === 'owner' || activeTab === 'apn') && (
-                <>
-                <div className="mr-2 relative h-full">
-                    <select
-                        value={activeTab === 'owner' ? ownerState : apnState}
-                        onChange={(e) => activeTab === 'owner' ? setOwnerState(e.target.value) : setApnState(e.target.value)}
-                        className="appearance-none h-full py-4 pl-4 pr-8 bg-slate-50 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-lg text-slate-700 cursor-pointer min-w-[120px]"
-                    >
-                        <option value="">State</option>
-                        {Object.entries(US_STATE_MAP).sort().map(([name, code]) => (
-                            <option key={code} value={code}>{name}</option>
-                        ))}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500">
-                        <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
-                    </div>
-                </div>
-                <div className="mr-2 relative h-full">
-                    <input 
-                        type="text" 
-                        placeholder="County (e.g. Orange)"
-                        value={activeTab === 'owner' ? ownerCounty : apnCounty}
-                        onChange={(e) => activeTab === 'owner' ? setOwnerCounty(e.target.value) : setApnCounty(e.target.value)}
-                        className="h-full py-4 px-4 bg-slate-50 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-lg text-slate-700 w-56" 
-                    />
-                </div>
-                </>
-              )}
               
               <div className="relative flex-grow">
                   <input
@@ -301,8 +243,7 @@ const SearchPage: React.FC = () => {
                     autoComplete="off"
                     placeholder={
                       activeTab === 'address' ? 'Enter full property address...' :
-                      activeTab === 'apn' ? 'Enter APN (e.g. 123-456-789)...' :
-                      'Enter Owner\'s full name (e.g. John Smith)'
+                      'Enter APN (e.g. 123-456-789) or APN, Zip Code'
                     }
                     className="w-full pl-12 pr-4 py-4 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-lg transition-shadow shadow-sm"
                   />
@@ -329,7 +270,7 @@ const SearchPage: React.FC = () => {
             {activeTab === 'apn' && (
                 <div className="mt-2 text-xs text-slate-500 flex items-center space-x-1">
                    <AlertTriangle className="h-3 w-3" />
-                   <span>Tip: APNs are unique only within a county. Selecting a County increases accuracy.</span>
+                   <span>Tip: If APN is not unique, add a Zip Code or County (e.g. "123-456, 90210").</span>
                 </div>
             )}
           </form>
@@ -357,9 +298,12 @@ const SearchPage: React.FC = () => {
           
           {/* Error Message Display */}
           {error && (
-            <div className="mt-4 p-4 bg-red-50 text-red-700 border border-red-200 rounded-lg flex items-center space-x-2 animate-fade-in">
-                <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-                <span>{error}</span>
+            <div className={`mt-4 p-4 ${error.includes("Limit Exceeded") ? "bg-red-100 border-red-300 text-red-900" : "bg-red-50 border-red-200 text-red-700"} border rounded-lg flex items-center space-x-3 animate-fade-in`}>
+                {error.includes("Limit Exceeded") ? <Lock className="h-6 w-6 text-red-700 flex-shrink-0" /> : <AlertTriangle className="h-5 w-5 flex-shrink-0" />}
+                <div>
+                    <p className="font-semibold">{error.includes("Limit Exceeded") ? "Access Denied" : "Search Error"}</p>
+                    <p className="text-sm mt-0.5">{error}</p>
+                </div>
             </div>
           )}
         </div>

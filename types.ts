@@ -146,8 +146,7 @@ export interface Property {
 
 export type SearchCriteria = 
   | { type: 'address'; value: string }
-  | { type: 'apn'; value: string; state?: string; county?: string }
-  | { type: 'owner'; value: string; state?: string; county?: string };
+  | { type: 'apn'; value: string };
 
 // --- Authentication Types ---
 
@@ -157,6 +156,11 @@ export interface User {
   lastName: string;
   email: string;
   createdAt: string;
+  
+  // Usage tracking
+  requestCount: number;
+  maxRequests: number;
+  lastRequestDate: string; // ISO Date string to track month changes
 }
 
 export interface AuthResponse {

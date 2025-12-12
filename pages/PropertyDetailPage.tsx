@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search } from 'lucide-react';
+import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X } from 'lucide-react';
 import { getPropertyProfile, getPropertyTax } from '../services/attomService';
 import { analyzeUccRisk, UccAnalysisResult } from '../services/geminiService';
 import { Property, TransactionEvent } from '../types';
@@ -226,6 +226,10 @@ const PropertyDetailPage: React.FC = () => {
     } finally {
       setAnalyzingUcc(false);
     }
+  };
+
+  const handleCloseUcc = () => {
+    setUccAnalysis(null);
   };
 
   const getOrdinalSuffix = (i: number) => {
@@ -671,7 +675,7 @@ const PropertyDetailPage: React.FC = () => {
                     <FileSearch className="h-6 w-6 text-indigo-600" />
                     <h2 className="text-xl font-bold text-slate-900">UCC Lien Assistant</h2>
                 </div>
-                {!uccAnalysis && (
+                {!uccAnalysis ? (
                     <button 
                         onClick={handleAnalyzeUcc}
                         disabled={analyzingUcc}
@@ -679,6 +683,14 @@ const PropertyDetailPage: React.FC = () => {
                     >
                         {analyzingUcc ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                         <span>{analyzingUcc ? 'Analyzing Records...' : 'Scan for UCC Liens'}</span>
+                    </button>
+                ) : (
+                    <button 
+                        onClick={handleCloseUcc}
+                        className="text-slate-400 hover:text-slate-600 p-2 hover:bg-slate-100 rounded-full transition-colors"
+                        title="Close Assistant"
+                    >
+                        <X className="h-5 w-5" />
                     </button>
                 )}
             </div>

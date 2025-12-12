@@ -1,6 +1,6 @@
 
-
 import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord, LienSummary, ActiveMortgage } from '../types';
+import { authService } from './authService';
 
 // ---
 // !! IMPORTANT !!
@@ -57,6 +57,13 @@ export const getAttomApiKey = (): string => {
 };
 
 const fetchAttom = async (base: string, endpoint: string, params: Record<string, string>) => {
+  // 1. Check Rate Limit before initiating request
+  const allowed = authService.checkAndIncrementUsage();
+  if (!allowed) {
+      // Throw a specific error that the UI can catch
+      throw new Error("Monthly Request Limit Exceeded. Please contact your administrator for additional credits.");
+  }
+
   const apiKey = getAttomApiKey();
   if (!apiKey || apiKey === 'YOUR_ATTOM_API_KEY_HERE') {
       throw new Error("ATTOM API Key is not configured. Please set it in attomService.ts");
@@ -437,39 +444,37 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
       if (address2) params['address2'] = address2;
       searchStrategies.push(params);
     } else if (criteria.type === 'apn') {
-      const parts = criteria.value.split(',');
-      const apnInput = parts[0].trim();
-      let zipInput = parts.length > 1 ? parts[1].trim() : '';
+      // Smart Parse APN Context from single string
+      // e.g. "123-456, Orange, CA" or "123456, 90210"
+      const parts = criteria.value.split(',').map(p => p.trim());
+      const apnInput = parts[0];
+      
       const geoParams: Record<string, string> = {};
-      if (criteria.state) geoParams['countrySubd'] = criteria.state;
-      if (criteria.county) geoParams['countrySecondarySubd'] = criteria.county.replace(/ county$/i, '').trim();
-      if (zipInput) geoParams['postal1'] = zipInput;
-      const apnClean = apnInput.replace(/[^a-zA-Z0-9]/g, '');
-      const apnRaw = apnInput;
-      searchStrategies.push({ ...baseParams, ...geoParams, 'apn': apnClean });
-      if (apnClean !== apnRaw) searchStrategies.push({ ...baseParams, ...geoParams, 'apn': apnRaw });
-    } else if (criteria.type === 'owner') {
-      const cleanValue = criteria.value.trim();
-      const params = { ...baseParams };
-      if (cleanValue.includes(',')) {
-          const parts = cleanValue.split(',');
-          params['nameLast'] = parts[0].trim();
-          if (parts.length > 1) params['nameFirst'] = parts[1].trim();
-      } else {
-          const parts = cleanValue.split(/\s+/);
-          if (parts.length === 1) {
-              params['nameLast'] = parts[0];
-          } else {
-              const last = parts.pop();
-              const first = parts.join(' ');
-              params['nameLast'] = last || '';
-              params['nameFirst'] = first;
+      
+      // Analyze parts 2+ for Zip, State, or County
+      for (let i = 1; i < parts.length; i++) {
+          const part = parts[i];
+          if (/^\d{5}(-\d{4})?$/.test(part)) {
+              geoParams['postal1'] = part;
+          } else if (US_STATES.has(part.toUpperCase())) {
+              geoParams['countrySubd'] = part.toUpperCase();
+          } else if (part.length > 2) {
+              // Assume county if text and not state code
+              geoParams['countrySecondarySubd'] = part.replace(/ county$/i, '');
           }
       }
-      if (criteria.state) params['countrySubd'] = criteria.state;
-      if (criteria.county) params['countrySecondarySubd'] = criteria.county.replace(/ county$/i, '').trim();
-      searchStrategies.push(params);
-    }
+
+      // Try raw APN and clean APN (no dashes)
+      const apnClean = apnInput.replace(/[^a-zA-Z0-9]/g, '');
+      const apnRaw = apnInput;
+      
+      searchStrategies.push({ ...baseParams, ...geoParams, 'apn': apnClean });
+      
+      // If stripping characters changed it (e.g. had dashes), search raw too
+      if (apnClean !== apnRaw) {
+          searchStrategies.push({ ...baseParams, ...geoParams, 'apn': apnRaw });
+      }
+    } 
 
     try {
         const promises = searchStrategies.map(params => 
@@ -515,6 +520,10 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
         }
         return mappedProperties;
     } catch (error) {
+        // Re-throw if it's our limit error, otherwise handle gracefully
+        if (error instanceof Error && error.message.includes("Limit Exceeded")) {
+            throw error;
+        }
         console.error("Search failed completely", error);
         return [];
     }
