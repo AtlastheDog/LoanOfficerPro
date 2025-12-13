@@ -50,14 +50,83 @@ const STREET_SUFFIXES = [
   'WALK', 'WAY', 'WELL', 'WELLS'
 ];
 
-// --- HTTP Helper ---
+// --- HTTP Helper with Caching ---
 
 export const getAttomApiKey = (): string => {
   return ATTOM_API_KEY;
 };
 
+// Caching Helpers
+const getCacheKey = (endpoint: string, params: Record<string, string>) => {
+    // Sort keys to ensure consistent cache keys regardless of param order
+    const sortedParams = Object.keys(params).sort().reduce((acc, key) => {
+        acc[key] = params[key];
+        return acc;
+    }, {} as Record<string, string>);
+    
+    return `${CONFIG.CACHE.PREFIX}${endpoint}_${JSON.stringify(sortedParams)}`;
+};
+
+const getCachedResponse = (key: string) => {
+    if (!CONFIG.CACHE.ENABLED) return null;
+    try {
+        const cachedItem = localStorage.getItem(key);
+        if (!cachedItem) return null;
+
+        const { timestamp, data } = JSON.parse(cachedItem);
+        const age = Date.now() - timestamp;
+        
+        // Check if cache is expired
+        if (age > CONFIG.CACHE.DURATION_MS) {
+            localStorage.removeItem(key); // Cleanup expired
+            return null;
+        }
+        
+        console.debug(`[CACHE HIT] ${key}`);
+        return data;
+    } catch (e) {
+        console.warn('Error reading from cache', e);
+        return null;
+    }
+};
+
+const setCachedResponse = (key: string, data: any) => {
+    if (!CONFIG.CACHE.ENABLED || !data) return;
+    try {
+        const payload = JSON.stringify({
+            timestamp: Date.now(),
+            data: data
+        });
+        localStorage.setItem(key, payload);
+        
+        // Simple eviction strategy: If storage is getting full (naive check), clear old keys
+        // (In a real app, you might check storage size or implement LRU)
+    } catch (e) {
+        console.warn('Cache write failed (likely quota exceeded). Clearing old cache.');
+        // If quota exceeded, clear all app cache to make space for new recent items
+        try {
+            Object.keys(localStorage).forEach(k => {
+                if (k.startsWith(CONFIG.CACHE.PREFIX)) localStorage.removeItem(k);
+            });
+            // Try saving again
+             localStorage.setItem(key, JSON.stringify({ timestamp: Date.now(), data: data }));
+        } catch(retryErr) {
+            console.error('Failed to clear and write cache', retryErr);
+        }
+    }
+};
+
 const fetchAttom = async (base: string, endpoint: string, params: Record<string, string>) => {
-  // 1. Check Rate Limit before initiating request
+  // 1. Check Cache First
+  const cacheKey = getCacheKey(endpoint, params);
+  const cachedData = getCachedResponse(cacheKey);
+  
+  if (cachedData) {
+      // Return cached data without hitting API or incrementing quota
+      return cachedData;
+  }
+
+  // 2. Check Rate Limit (Only if cache miss)
   const allowed = authService.checkAndIncrementUsage();
   if (!allowed) {
       throw new Error("Monthly Request Limit Exceeded. Please contact your administrator for additional credits.");
@@ -105,6 +174,10 @@ const fetchAttom = async (base: string, endpoint: string, params: Record<string,
     }
 
     const json = await response.json();
+    
+    // 3. Save to Cache (Only on success)
+    setCachedResponse(cacheKey, json);
+    
     return json;
   } catch (error) {
     if (error instanceof Error && error.message.includes("API Error")) throw error;
@@ -375,7 +448,7 @@ const mapAttomResponseToProperty = (
           termMonths: parseInt(mortgageProfile.FirstConcurrent.term || '0', 10),
           dueDate: mortgageProfile.FirstConcurrent.dueDate,
           documentNumber: mortgageProfile.FirstConcurrent.trustDeedDocumentNumber || mortgageProfile.FirstConcurrent.ident,
-          interestRateType: 'Unknown' // Not explicit in basic profile
+          interestRateType: mortgageProfile.FirstConcurrent.interestRateType || 'Unknown' 
       });
   }
   
@@ -393,7 +466,7 @@ const mapAttomResponseToProperty = (
           termMonths: parseInt(mortgageProfile.SecondConcurrent.term || '0', 10),
           dueDate: mortgageProfile.SecondConcurrent.dueDate,
           documentNumber: mortgageProfile.SecondConcurrent.trustDeedDocumentNumber || mortgageProfile.SecondConcurrent.ident,
-          interestRateType: 'Unknown'
+          interestRateType: mortgageProfile.SecondConcurrent.interestRateType || 'Unknown'
       });
   }
   
@@ -550,8 +623,8 @@ const generateMockProperty = (id: number): Property => {
            { id: 'mock-txn-3', recordingDate: '2015-03-10', documentType: 'Grant Deed', originalAmount: 800000, lenderOrBuyerName: 'John Doe', sellerName: 'Jane Smith', status: 'Sold', eventCategory: 'Sale' }
         ],
         mortgageDetails: [
-            { position: 1, amount: 500000, lender: 'Mock Lender LLC', recordingDate: '2021-06-15', loanType: 'Conventional', termMonths: 360, dueDate: '2051-07-01', documentNumber: '123456' },
-            { position: 2, amount: 150000, lender: 'Second City Bank', recordingDate: '2022-03-10', loanType: 'HELOC', termMonths: 180, dueDate: '2037-04-01', documentNumber: '789012' }
+            { position: 1, amount: 500000, lender: 'Mock Lender LLC', recordingDate: '2021-06-15', loanType: 'Conventional', termMonths: 360, dueDate: '2051-07-01', documentNumber: '123456', interestRateType: 'FIXED RATE' },
+            { position: 2, amount: 150000, lender: 'Second City Bank', recordingDate: '2022-03-10', loanType: 'HELOC', termMonths: 180, dueDate: '2037-04-01', documentNumber: '789012', interestRateType: 'VARIABLE' }
         ],
         taxHistory: [{ year: 2023, assessedLandValue: 400000, assessedImprovementValue: 600000, totalAssessedValue: 1000000, taxableValue: 1000000, taxAmount: 12500, status: 'Paid', documents: [] }],
         extended: {

@@ -1,5 +1,7 @@
 
 import { User, AuthResponse } from '../types';
+import { CONFIG } from '../config';
+import { api } from './api';
 
 // Storage keys
 const USERS_STORAGE_KEY = 'loan_officer_pro_users';
@@ -8,21 +10,21 @@ const CURRENT_USER_KEY = 'loan_officer_pro_session';
 // Constants
 const DEFAULT_MAX_REQUESTS = 360;
 
-// Helper to simulate network delay
+// Helper to simulate network delay for mock mode
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-// Mock database interactions
-const getUsers = (): any[] => {
+// --- MOCK DATABASE IMPLEMENTATION (Client-Side) ---
+const getMockUsers = (): any[] => {
   const usersJson = localStorage.getItem(USERS_STORAGE_KEY);
   return usersJson ? JSON.parse(usersJson) : [];
 };
 
-const saveUsers = (users: any[]) => {
+const saveMockUsers = (users: any[]) => {
   localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
 };
+// --------------------------------------------------
 
 const updateCurrentUserSession = (user: User) => {
-    // We update the session token so the UI reflects the new count immediately
     const sessionJson = localStorage.getItem(CURRENT_USER_KEY);
     if (sessionJson) {
         const session = JSON.parse(sessionJson);
@@ -31,18 +33,13 @@ const updateCurrentUserSession = (user: User) => {
     }
 }
 
-// Check if we need to reset the counter (New Month)
+// Check if we need to reset the counter (New Month) - Frontend Logic
 const checkMonthlyReset = (user: User): User => {
     const now = new Date();
     const lastDate = new Date(user.lastRequestDate || user.createdAt);
     
-    // Check if the month or year has changed
     if (now.getMonth() !== lastDate.getMonth() || now.getFullYear() !== lastDate.getFullYear()) {
-        return {
-            ...user,
-            requestCount: 0,
-            lastRequestDate: now.toISOString()
-        };
+        return { ...user, requestCount: 0, lastRequestDate: now.toISOString() };
     }
     return user;
 };
@@ -50,44 +47,47 @@ const checkMonthlyReset = (user: User): User => {
 export const authService = {
   // Login
   async login(email: string, password: string): Promise<AuthResponse> {
-    await delay(800); // Simulate API latency
+    
+    // === RAILWAY / REAL BACKEND MODE ===
+    if (CONFIG.BACKEND.ENABLED) {
+        // Expected Rails Route: POST /api/v1/login or /api/v1/users/sign_in
+        const response = await api.post<AuthResponse>('/auth/login', { user: { email, password } });
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
+        return response;
+    }
 
-    const users = getUsers();
+    // === MOCK MODE ===
+    await delay(800); 
+
+    const users = getMockUsers();
     let user = users.find(u => u.email.toLowerCase() === email.toLowerCase() && u.password === password);
 
     if (!user) {
       throw new Error('Invalid email or password');
     }
 
-    // Initialize usage fields for legacy users if missing
     if (typeof user.requestCount === 'undefined') {
         user.requestCount = 0;
         user.maxRequests = DEFAULT_MAX_REQUESTS;
         user.lastRequestDate = new Date().toISOString();
-        // Save back to DB
-        saveUsers(users.map(u => u.id === user.id ? user : u));
+        saveMockUsers(users.map(u => u.id === user.id ? user : u));
     }
 
-    // Check reset on login
     const updatedUser = checkMonthlyReset(user);
     if (updatedUser !== user) {
         user = updatedUser;
-        saveUsers(users.map(u => u.id === user.id ? user : u));
+        saveMockUsers(users.map(u => u.id === user.id ? user : u));
     }
 
     const { password: _, ...safeUser } = user;
-    
-    const response: AuthResponse = {
-      user: safeUser as User,
-      token: 'mock-jwt-token-' + Date.now()
-    };
-
+    const response: AuthResponse = { user: safeUser as User, token: 'mock-jwt-token-' + Date.now() };
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
     return response;
   },
 
-  // NEW: Guest Login for Dev
+  // Guest Login
   async loginAsGuest(): Promise<AuthResponse> {
+    // Guest login is usually Dev-only, so we keep it mocked or specific to the backend config
     await delay(400); 
     const guestUser: User = {
       id: 'guest-dev-id',
@@ -95,27 +95,33 @@ export const authService = {
       lastName: 'Developer',
       email: 'dev@loanofficer.pro',
       createdAt: new Date().toISOString(),
-      requestCount: 145, // Simulating some usage
+      requestCount: 145, 
       maxRequests: DEFAULT_MAX_REQUESTS,
       lastRequestDate: new Date().toISOString()
     };
     
-    const response: AuthResponse = {
-      user: guestUser,
-      token: 'mock-guest-token-' + Date.now()
-    };
-
+    const response: AuthResponse = { user: guestUser, token: 'mock-guest-token-' + Date.now() };
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
     return response;
   },
 
   // Register
   async register(firstName: string, lastName: string, email: string, password: string): Promise<AuthResponse> {
-    await delay(800);
-
-    const users = getUsers();
     
-    // Check if user exists
+    // === RAILWAY / REAL BACKEND MODE ===
+    if (CONFIG.BACKEND.ENABLED) {
+        // Expected Rails Route: POST /api/v1/signup
+        const response = await api.post<AuthResponse>('/auth/signup', { 
+            user: { first_name: firstName, last_name: lastName, email, password, password_confirmation: password } 
+        });
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
+        return response;
+    }
+
+    // === MOCK MODE ===
+    await delay(800);
+    const users = getMockUsers();
+    
     if (users.find(u => u.email.toLowerCase() === email.toLowerCase())) {
       throw new Error('An account with this email already exists');
     }
@@ -125,7 +131,7 @@ export const authService = {
       firstName,
       lastName,
       email,
-      password, // In a real app, this MUST be hashed (bcrypt/argon2)
+      password,
       createdAt: new Date().toISOString(),
       requestCount: 0,
       maxRequests: DEFAULT_MAX_REQUESTS,
@@ -133,15 +139,10 @@ export const authService = {
     };
 
     users.push(newUser);
-    saveUsers(users);
+    saveMockUsers(users);
 
     const { password: _, ...safeUser } = newUser;
-    
-    const response: AuthResponse = {
-      user: safeUser as User,
-      token: 'mock-jwt-token-' + Date.now()
-    };
-
+    const response: AuthResponse = { user: safeUser as User, token: 'mock-jwt-token-' + Date.now() };
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(response));
     return response;
   },
@@ -149,24 +150,31 @@ export const authService = {
   // Logout
   logout(): void {
     localStorage.removeItem(CURRENT_USER_KEY);
+    // In Rails mode, you might optionally call DELETE /logout to invalidate JWT on server blacklist
   },
 
-  // Get Current User (Session check)
+  // Get Current User
   getCurrentUser(): User | null {
     const sessionJson = localStorage.getItem(CURRENT_USER_KEY);
     if (!sessionJson) return null;
+    
     try {
       const session = JSON.parse(sessionJson);
-      // We also check "DB" to get latest count in case it updated in another tab
-      // But for simple single-page usage, trusting session or refreshing from DB is fine.
-      // Let's refresh from DB to be safe if not guest
+
+      // In Backend Mode, we trust the session token until 401. 
+      // We don't check local mock DB.
+      if (CONFIG.BACKEND.ENABLED) {
+          return session.user;
+      }
+
+      // Mock Mode Refresh logic
       if (session.user.id !== 'guest-dev-id') {
-          const users = getUsers();
+          const users = getMockUsers();
           const freshUser = users.find(u => u.id === session.user.id);
           if (freshUser) {
               const resetUser = checkMonthlyReset(freshUser);
               if (resetUser !== freshUser) {
-                  saveUsers(users.map(u => u.id === resetUser.id ? resetUser : u));
+                  saveMockUsers(users.map(u => u.id === resetUser.id ? resetUser : u));
                   updateCurrentUserSession(resetUser);
                   return resetUser;
               }
@@ -180,54 +188,51 @@ export const authService = {
     }
   },
 
-  // ** Core Logic for Rate Limiting **
-  // This is called by attomService before making a request
+  // Rate Limiting Logic
   checkAndIncrementUsage(): boolean {
+      // === RAILWAY / REAL BACKEND MODE ===
+      if (CONFIG.BACKEND.ENABLED) {
+          // In a real backend, the server returns 429 Too Many Requests.
+          // The frontend should optimistic update or just rely on the API response.
+          // For now, we assume true and let the API fail if quota exceeded.
+          return true; 
+      }
+
+      // === MOCK MODE ===
       const sessionJson = localStorage.getItem(CURRENT_USER_KEY);
-      if (!sessionJson) return false; // No user, block request (or handle as public if allowed, but here we block)
+      if (!sessionJson) return false;
 
       const session = JSON.parse(sessionJson);
       let currentUser = session.user;
 
-      // If Guest, we just increment local session for demo purposes (no DB persistence needed really)
       if (currentUser.id === 'guest-dev-id') {
-         if (currentUser.requestCount >= currentUser.maxRequests) {
-             return false;
-         }
+         if (currentUser.requestCount >= currentUser.maxRequests) return false;
          currentUser.requestCount++;
          currentUser.lastRequestDate = new Date().toISOString();
          updateCurrentUserSession(currentUser);
          return true;
       }
 
-      // For Real Users, access DB
-      const users = getUsers();
+      const users = getMockUsers();
       const dbUserIndex = users.findIndex(u => u.id === currentUser.id);
       
-      if (dbUserIndex === -1) return false; // User deleted?
+      if (dbUserIndex === -1) return false;
 
       let dbUser = users[dbUserIndex];
-      
-      // 1. Check Month Reset (JIC)
       dbUser = checkMonthlyReset(dbUser);
 
-      // 2. Check Limit
       if (dbUser.requestCount >= dbUser.maxRequests) {
-          // Sync session just in case
           updateCurrentUserSession(dbUser);
-          saveUsers(users.map(u => u.id === dbUser.id ? dbUser : u)); // Save the reset if it happened
+          saveMockUsers(users.map(u => u.id === dbUser.id ? dbUser : u));
           return false;
       }
 
-      // 3. Increment
       dbUser.requestCount++;
       dbUser.lastRequestDate = new Date().toISOString();
 
-      // 4. Save
       users[dbUserIndex] = dbUser;
-      saveUsers(users);
+      saveMockUsers(users);
       
-      // 5. Update Session (for UI)
       const { password: _, ...safeUser } = dbUser;
       updateCurrentUserSession(safeUser);
 
