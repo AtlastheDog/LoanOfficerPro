@@ -1,25 +1,89 @@
+############################
+# Node / Frontend
+############################
 
-# Dependencies
-node_modules
+node_modules/
 .pnp
 .pnp.js
 
-# Testing
-coverage
+dist/
+build/
 
-# Production
-dist
-build
+coverage/
 
-# Misc
-.DS_Store
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
-# Logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+############################
+# Environment / Secrets
+############################
+
+.env
+.env.*
+!.env.example
+
+############################
+# OS / Editor
+############################
+
+.DS_Store
+.vscode/
+.idea/
+
+############################
+# Rails / Ruby
+############################
+
+# Bundler
+/vendor/bundle
+.bundle/
+
+# Rails logs & temp files
+log/*
+tmp/*
+tmp/pids/*
+tmp/cache/*
+tmp/sockets/*
+
+# Database
+db/*.sqlite3
+db/*.sqlite3-journal
+
+# If using Postgres dumps
+*.dump
+
+# Rails credentials (keep master.key out of git)
+config/master.key
+
+############################
+# Sidekiq / Redis
+############################
+
+# Sidekiq PID files
+sidekiq.pid
+
+# Redis dump files
+dump.rdb
+
+############################
+# Test / Coverage
+############################
+
+/coverage/
+/spec/tmp/
+
+############################
+# Ruby build artifacts
+############################
+
+*.rbc
+*.gem
+.ruby-version
+.ruby-gemset
+
+############################
+# Logs (Rails + misc)
+############################
+
+log/*.log
