@@ -3,16 +3,6 @@ import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord
 import { authService } from './authService';
 import { CONFIG } from '../config';
 
-// ---
-// API Key managed in ../config.ts via Environment Variables
-// ---
-const ATTOM_API_KEY = CONFIG.ATTOM_API_KEY;
-// ---
-
-// Hardcoded endpoints based on ATTOM API V1.0.0 Documentation
-const ATTOM_PROPERTY_API_BASE = 'https://api.gateway.attomdata.com/propertyapi/v1.0.0';
-const ATTOM_TRANSACTION_API_BASE = 'https://api.gateway.attomdata.com/transactionapi/v1.0.0';
-
 
 // --- Constants for Address Parsing ---
 const US_STATES = new Set([
@@ -52,9 +42,6 @@ const STREET_SUFFIXES = [
 
 // --- HTTP Helper with Caching ---
 
-export const getAttomApiKey = (): string => {
-  return ATTOM_API_KEY;
-};
 
 // Caching Helpers
 const getCacheKey = (endpoint: string, params: Record<string, string>) => {
@@ -116,77 +103,63 @@ const setCachedResponse = (key: string, data: any) => {
     }
 };
 
-const fetchAttom = async (base: string, endpoint: string, params: Record<string, string>) => {
-  // 1. Check Cache First
-  const cacheKey = getCacheKey(endpoint, params);
+const fetchAttom = async (
+  apiGroup: "property" | "transaction",
+  endpoint: string,
+  params: Record<string, string>
+) => {
+  // 1) Cache
+  const cacheKey = getCacheKey(`${apiGroup}${endpoint}`, params);
   const cachedData = getCachedResponse(cacheKey);
-  
-  if (cachedData) {
-      // Return cached data without hitting API or incrementing quota
-      return cachedData;
-  }
+  if (cachedData) return cachedData;
 
-  // 2. Check Rate Limit (Only if cache miss)
+  // 2) Rate limit (cache miss only)
   const allowed = authService.checkAndIncrementUsage();
   if (!allowed) {
-      throw new Error("Monthly Request Limit Exceeded. Please contact your administrator for additional credits.");
+    throw new Error(
+      "Monthly Request Limit Exceeded. Please contact your administrator for additional credits."
+    );
   }
 
-  const apiKey = getAttomApiKey();
-  
-  // PRODUCTION CHECK: Ensure key exists
-  if (!apiKey || apiKey.length === 0) {
-      console.error("Missing ATTOM API Key. Ensure REACT_APP_ATTOM_API_KEY is set in your environment.");
-      throw new Error("Configuration Error: API Key missing. Please check your .env file.");
-  }
+const baseUrl = `${CONFIG.BACKEND.BASE_URL}${CONFIG.BACKEND.API_PREFIX}`;
+const url = new URL(`/attom/${apiGroup}${endpoint}`, baseUrl);
 
-  const url = new URL(`${base}${endpoint}`);
-  Object.keys(params).forEach(key => {
+  Object.keys(params).forEach((key) => {
     if (params[key]) url.searchParams.append(key, params[key]);
   });
 
-  try {
-    const response = await fetch(url.toString(), {
-      method: 'GET',
-      headers: {
-        'apikey': apiKey,
-        'Accept': 'application/json'
-      }
-    });
 
-    if (!response.ok) {
-      if (response.status === 404) {
-          return null; // Graceful handling for missing data
-      }
-      if (response.status === 403 || response.status === 401) {
-          console.warn(`[ATTOM API Restricted] ${base}${endpoint} - Invalid Key or Permissions.`);
-          throw new Error("Access Denied: Invalid API Key or Subscription Level.");
-      }
-      
-      let errorMsg = response.statusText;
-      try {
-          const errJson = await response.json();
-          if (errJson.status?.msg) errorMsg = errJson.status.msg;
-      } catch (e) { /* ignore */ }
-      
-      console.error(`[ATTOM API Error] ${response.status} ${errorMsg} for ${base}${endpoint}`);
-      throw new Error(`API Error (${response.status}): ${errorMsg}`);
+
+const response = await fetch(url.toString(), {
+  method: "GET",
+  headers: {
+    Accept: "application/json",
+  },
+});
+
+  if (!response.ok) {
+    if (response.status === 404) return null;
+
+    let errorMsg = response.statusText;
+    try {
+      const errJson = await response.json();
+      // allow backend to return { error: "..."} or { message: "..."}
+      errorMsg = errJson.error || errJson.message || errorMsg;
+    } catch {
+      // ignore
     }
 
-    const json = await response.json();
-    
-    // 3. Save to Cache (Only on success)
-    setCachedResponse(cacheKey, json);
-    
-    return json;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("API Error")) throw error;
-    if (error instanceof Error && error.message.includes("Configuration Error")) throw error;
-    
-    console.error(`[ATTOM API Failed] ${base}${endpoint}`, error);
-    throw error;
+    throw new Error(`API Error (${response.status}): ${errorMsg}`);
   }
+
+  const json = await response.json();
+
+  // 4) Save to cache
+  setCachedResponse(cacheKey, json);
+
+  return json;
 };
+
 
 const parseSmartAddress = (query: string): { address1: string, address2: string } => {
   const cleanQuery = query.trim();
@@ -689,7 +662,7 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
 
     try {
         const promises = searchStrategies.map(params => 
-            fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/expandedprofile', params)
+            fetchAttom("property", '/property/expandedprofile', params)
                 .then(data => data?.property || [])
                 .catch(() => [])
         );
@@ -715,7 +688,7 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
         // Basic profile fallback if needed
         if (mappedProperties.length === 0 && searchStrategies.length > 0) {
              const basicPromises = searchStrategies.map(params => 
-                fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/basicprofile', params).then(d => d?.property || []).catch(() => [])
+                fetchAttom("property", '/property/basicprofile', params).then(d => d?.property || []).catch(() => [])
             );
             const basicResults = await Promise.all(basicPromises);
             for (const p of basicResults.flat()) {
@@ -756,9 +729,9 @@ export const getPropertyProfile = async (id: number): Promise<Property | null> =
     // The "Open Mortgages" summary is now derived from the profile data (expandedprofile).
     // Transaction history and full mortgage history are lazy loaded.
     const [detailRes, avmRes] = await Promise.all([
-        fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/expandedprofile', params)
-            .catch(() => fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/basicprofile', params)),
-        fetchAttom(ATTOM_PROPERTY_API_BASE, '/attomavm/detail', params)
+        fetchAttom("property", '/property/expandedprofile', params)
+            .catch(() => fetchAttom("property", '/property/basicprofile', params)),
+        fetchAttom("property", '/attomavm/detail', params)
             .catch(() => null)
     ]);
     
@@ -793,7 +766,7 @@ export const getPropertyTransactions = async (id: number): Promise<{ transaction
     let transactionDataAvailable = false;
     
     try {
-        const res = await fetchAttom(ATTOM_TRANSACTION_API_BASE, '/allevents/detail', params);
+        const res = await fetchAttom("transaction", '/allevents/detail', params);
         if (res) {
             transactionEventsData = res;
             transactionDataAvailable = !!(res?.property?.[0]?.transactionevent?.length);
@@ -823,7 +796,7 @@ export const getPropertyTransactions = async (id: number): Promise<{ transaction
 export const getPropertyTax = async (id: number): Promise<{ taxHistory: TaxRecord[] }> => {
      if (id === 99999) return { taxHistory: generateMockProperty(id).taxHistory };
      const params = { attomId: id.toString() };
-     const res = await fetchAttom(ATTOM_PROPERTY_API_BASE, '/assessment/history', params);
+     const res = await fetchAttom("property", '/assessment/history', params);
      
      const rawTax = res?.property?.[0]?.assessment?.history || [];
      const taxHistory: TaxRecord[] = Array.isArray(rawTax) ? rawTax.map((t: any) => ({

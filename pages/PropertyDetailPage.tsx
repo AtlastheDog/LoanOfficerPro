@@ -1,149 +1,15 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X, User, Landmark } from 'lucide-react';
+import { ArrowLeft, DollarSign, Activity, AlertCircle, CheckCircle, File, Loader2, AlertTriangle, ChevronDown, ChevronUp, ShieldCheck, Calendar, User, Landmark } from 'lucide-react';
 import { getPropertyProfile, getPropertyTax, getPropertyTransactions } from '../services/attomService';
-import { analyzeUccRisk, UccAnalysisResult } from '../services/geminiService';
 import { Property, TransactionEvent } from '../types';
-
-// Simple Google Icon SVG component
-const GoogleIcon = () => (
-    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 48 48" className="h-4 w-4">
-        <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C12.955 4 4 12.955 4 24s8.955 20 20 20s20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"></path>
-        <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C16.318 4 9.656 8.337 6.306 14.691z"></path>
-        <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.222 0-9.519-3.483-11.127-8.161l-6.522 5.025C9.505 39.556 16.227 44 24 44z"></path>
-        <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571l6.19 5.238C44.572 34.041 48 27.455 48 20c0-1.341-.138-2.65-.389-3.917z"></path>
-    </svg>
-);
-
-// --- AI Response Display Component ---
-const UccAnalysisDisplay: React.FC<{ result: UccAnalysisResult; propertyOwner: string }> = ({ result, propertyOwner }) => {
-    
-    const getRiskColor = (level: string) => {
-        switch(level) {
-            case 'DETECTED': return 'bg-red-100 text-red-800 border-red-200';
-            case 'HIGH': return 'bg-orange-100 text-orange-800 border-orange-200';
-            case 'MEDIUM': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-            case 'LOW': return 'bg-green-100 text-green-800 border-green-200';
-            default: return 'bg-slate-100 text-slate-800';
-        }
-    };
-
-    const getRiskIcon = (level: string) => {
-        switch(level) {
-            case 'DETECTED': 
-            case 'HIGH': return <AlertCircle className="h-5 w-5" />;
-            case 'MEDIUM': return <AlertTriangle className="h-5 w-5" />;
-            case 'LOW': return <CheckCircle className="h-5 w-5" />;
-            default: return <Activity className="h-5 w-5" />;
-        }
-    };
-
-    const createGoogleSearchUrl = (query: string) => {
-        return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-    };
-
-    return (
-        <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-            {/* Header */}
-            <div className="p-6 border-b border-slate-100 flex items-start justify-between bg-gradient-to-r from-slate-50 to-white">
-                <div>
-                    <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
-                        <ShieldCheck className="h-5 w-5 text-blue-600" />
-                        <span>UCC Lien Intelligence</span>
-                    </h3>
-                    <p className="text-sm text-slate-500 mt-1">Analysis of fixture filings & state-level lien risk.</p>
-                </div>
-                <div className={`px-4 py-2 rounded-full border flex items-center space-x-2 font-bold text-sm ${getRiskColor(result.riskLevel)}`}>
-                    {getRiskIcon(result.riskLevel)}
-                    <span>{result.riskLevel === 'DETECTED' ? 'LIEN DETECTED' : `${result.riskLevel} RISK`}</span>
-                </div>
-            </div>
-
-            <div className="p-6 space-y-6">
-                
-                {/* Summary */}
-                <div className="bg-slate-50 p-4 rounded-lg text-sm text-slate-700 leading-relaxed border border-slate-100">
-                    <span className="font-semibold text-slate-900">Analysis: </span>
-                    {result.riskSummary}
-                </div>
-
-                {/* Evidence Table */}
-                {result.potentialFilings.length > 0 && (
-                    <div>
-                        <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Detected Risk Factors</h4>
-                        <div className="space-y-2">
-                            {result.potentialFilings.map((filing, idx) => (
-                                <div key={idx} className="flex items-start space-x-3 p-3 bg-red-50/50 border border-red-100 rounded-md">
-                                    <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 flex-shrink-0" />
-                                    <div className="text-sm">
-                                        <div className="font-semibold text-red-900">{filing.filingType}</div>
-                                        <div className="text-red-700">{filing.description}</div>
-                                        <div className="text-xs text-red-500 mt-1">Recorded: {filing.date || 'Unknown'}</div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-
-                {/* Action Plan */}
-                <div>
-                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Verification Action Plan</h4>
-                    <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
-                        {/* Step 1: Search */}
-                        <div className="p-4 hover:bg-slate-50 transition-colors">
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-blue-100 p-1.5 rounded text-blue-600 font-bold text-xs mt-0.5">1</div>
-                                <div className="flex-grow">
-                                    <div className="text-sm font-semibold text-slate-900 mb-1">Locate State Registry</div>
-                                    <p className="text-sm text-slate-600 mb-2">
-                                        Navigate to the {result.searchGuide.authorityName}.
-                                    </p>
-                                    <a 
-                                        href={createGoogleSearchUrl(result.searchGuide.searchQuery)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center space-x-2 text-sm text-blue-600 hover:text-blue-800 font-medium bg-blue-50 px-3 py-1.5 rounded-md transition-colors"
-                                    >
-                                        <GoogleIcon />
-                                        <span>Search: "{result.searchGuide.searchQuery}"</span>
-                                        <ExternalLink className="h-3 w-3" />
-                                    </a>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 2: Instructions */}
-                        <div className="p-4 hover:bg-slate-50 transition-colors">
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-slate-200 p-1.5 rounded text-slate-600 font-bold text-xs mt-0.5">2</div>
-                                <div>
-                                    <div className="text-sm font-semibold text-slate-900 mb-1">Perform Debtor Search</div>
-                                    <p className="text-sm text-slate-600">{result.searchGuide.instructions}</p>
-                                    <div className="mt-2 text-xs font-mono bg-slate-100 p-2 rounded text-slate-700">
-                                        Search Term: <span className="font-bold select-all">{propertyOwner}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
-};
-
 
 const PropertyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [property, setProperty] = useState<Property | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
-  // UCC Analysis State
-  const [uccAnalysis, setUccAnalysis] = useState<UccAnalysisResult | null>(null);
-  const [analyzingUcc, setAnalyzingUcc] = useState(false);
   
   // Accordion States
   const [isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen] = useState(true);
@@ -239,24 +105,6 @@ const PropertyDetailPage: React.FC = () => {
       if (!property) return [];
       return property.mortgageDetails || [];
   }, [property]);
-
-  const handleAnalyzeUcc = async () => {
-    if (!property) return;
-    setAnalyzingUcc(true);
-    try {
-      // Pass the full transaction history for deep analysis
-      const analysis = await analyzeUccRisk(property, sortedTransactionHistory);
-      setUccAnalysis(analysis);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setAnalyzingUcc(false);
-    }
-  };
-
-  const handleCloseUcc = () => {
-    setUccAnalysis(null);
-  };
 
   const getOrdinalSuffix = (i: number) => {
     const j = i % 10, k = i % 100;
@@ -730,53 +578,6 @@ const PropertyDetailPage: React.FC = () => {
               )}
             </div>
         )}
-      </div>
-
-      {/* UCC Intelligence Section - Moved to Bottom */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-6">
-            <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-2">
-                    <FileSearch className="h-6 w-6 text-blue-600" />
-                    <h2 className="text-xl font-bold text-slate-900">UCC Lien Assistant</h2>
-                </div>
-                {!uccAnalysis ? (
-                    <button 
-                        onClick={handleAnalyzeUcc}
-                        disabled={analyzingUcc}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2 shadow-sm"
-                    >
-                        {analyzingUcc ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                        <span>{analyzingUcc ? 'Analyzing Records...' : 'Scan for UCC Liens'}</span>
-                    </button>
-                ) : (
-                    <button 
-                        onClick={handleCloseUcc}
-                        className="text-slate-400 hover:text-slate-600 p-2 hover:bg-slate-100 rounded-full transition-colors"
-                        title="Close Assistant"
-                    >
-                        <X className="h-5 w-5" />
-                    </button>
-                )}
-            </div>
-
-            {uccAnalysis ? (
-                <UccAnalysisDisplay result={uccAnalysis} propertyOwner={property.owner.name} />
-            ) : (
-                <div className="bg-blue-50/50 rounded-lg border border-blue-100 p-6 flex flex-col md:flex-row items-center md:space-x-6 text-center md:text-left">
-                    <div className="bg-white p-3 rounded-full shadow-sm mb-4 md:mb-0">
-                        <Search className="h-6 w-6 text-blue-500" />
-                    </div>
-                    <div>
-                        <h3 className="font-semibold text-blue-900">Why Check for UCC Liens?</h3>
-                        <p className="text-blue-800/80 text-sm mt-1 max-w-xl">
-                            Uniform Commercial Code (UCC) liens for solar panels, HVAC systems, or water filtration can cloud title and delay closing. 
-                            Our AI scans transaction history for "hidden" fixture filings and guides you to the correct state registry.
-                        </p>
-                    </div>
-                </div>
-            )}
-        </div>
       </div>
     </div>
   );
