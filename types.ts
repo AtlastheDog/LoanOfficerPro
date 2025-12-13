@@ -1,5 +1,4 @@
 
-
 export interface PropertyAddress {
   street: string;
   city: string;
@@ -95,7 +94,6 @@ export interface ExtendedPropertyDetails {
     bathFixtures?: number;
     bathsFull?: number;
     bathsTotal?: number;
-    beds?: number;
   };
   interior: {
     basementSize?: number;
@@ -124,6 +122,36 @@ export interface ActiveMortgage {
   lender: string;
 }
 
+// New Interface for Detailed Mortgage Data from Profile
+export interface DetailedMortgage {
+  position: number;
+  amount: number;
+  lender: string;
+  recordingDate: string;
+  loanType: string;
+  termMonths: number;
+  dueDate: string;
+  documentNumber: string;
+  interestRateType?: string; 
+}
+
+export interface LastSaleData {
+  date: string;
+  amount: number;
+  type: string;
+  documentType?: string;
+  sellerName?: string;
+}
+
+export interface TaxInfo {
+  recentTaxAmount: number;
+  recentTaxYear: number;
+  delinquentYear?: number;
+  landShare: number; // percentage as decimal (0.0 - 1.0)
+  assessedLandValue: number;
+  totalAssessedValue: number;
+}
+
 // The main Property object aggregated from different endpoints
 export interface Property {
   id: number;
@@ -135,9 +163,12 @@ export interface Property {
   avmHistory: AVMHistoryRecord[];
   lienSummary: LienSummary;
   transactionHistory: TransactionEvent[];
+  mortgageDetails: DetailedMortgage[];
   taxHistory: TaxRecord[];
   extended: ExtendedPropertyDetails;
   activeMortgage: ActiveMortgage;
+  lastSale: LastSaleData | null;
+  taxInfo: TaxInfo; // Added this field
   meta?: {
     isMock?: boolean;
     transactionDataAvailable?: boolean;

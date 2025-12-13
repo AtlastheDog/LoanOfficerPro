@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, MapPin, Hash, Loader2, ArrowRight, AlertTriangle, Copy, Check, Lock, User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -74,13 +73,20 @@ const SearchPage: React.FC = () => {
   const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [isFetchingSuggestions, setIsFetchingSuggestions] = useState(false);
+  
+  // State to control when to fetch suggestions (prevents fetching after selection)
+  const [shouldFetchSuggestions, setShouldFetchSuggestions] = useState(true);
+
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  // Debounce logic for fetching suggestions
+  // Reverted to simple debounce logic
   useEffect(() => {
-    // Only fetch for address tab and if query is long enough
-    if (activeTab !== 'address' || query.length < 3) {
+    // Only fetch for address tab, if query is long enough, and if allowed
+    if (activeTab !== 'address' || query.trim().length < 3 || !shouldFetchSuggestions) {
       setSuggestions([]);
+      if (!shouldFetchSuggestions) {
+          setShowSuggestions(false);
+      }
       return;
     }
 
@@ -101,10 +107,10 @@ const SearchPage: React.FC = () => {
       } finally {
         setIsFetchingSuggestions(false);
       }
-    }, 300); // 300ms debounce
+    }, 300); 
 
     return () => clearTimeout(timer);
-  }, [query, activeTab]);
+  }, [query, activeTab, shouldFetchSuggestions]);
 
   // Handle clicking outside to close dropdown
   useEffect(() => {
@@ -121,38 +127,41 @@ const SearchPage: React.FC = () => {
       setQuery(''); 
       setSuggestions([]); 
       setError(null); 
+      setShouldFetchSuggestions(true);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      setQuery(e.target.value);
+      setShouldFetchSuggestions(true); // Re-enable fetching when user types
   };
 
   const handleSelectSuggestion = (suggestion: AddressSuggestion) => {
     if (suggestion.address) {
        const { house_number, road, city, town, village, municipality, hamlet, state, postcode } = suggestion.address;
        const streetPart = [house_number, road].filter(Boolean).join(' ');
-       // Nominatim returns various locality types; grab the most relevant one
        const cityPart = city || town || village || municipality || hamlet || '';
        const stateAbbr = state ? (US_STATE_MAP[state] || state) : '';
        const zipPart = postcode || '';
 
-       // Format strictly as: Street, City, State Zip
-       // This format works reliably with the parsing logic in attomService (which splits on the first comma)
        let formattedAddress = '';
        
        if (streetPart && cityPart) {
            formattedAddress = `${streetPart}, ${cityPart}, ${stateAbbr} ${zipPart}`;
        } else if (streetPart) {
-           // Fallback if city missing (unlikely but possible)
            formattedAddress = `${streetPart}, ${stateAbbr} ${zipPart}`;
        } else {
-           // Fallback to display name if we can't parse a street
            formattedAddress = suggestion.display_name;
        }
        
-       // Clean up any double spaces or trailing/leading whitespace/commas
        formattedAddress = formattedAddress.replace(/\s+/g, ' ').replace(/,\s*,/g, ',').trim();
        
        setQuery(formattedAddress);
     } else {
        setQuery(suggestion.display_name);
     }
+    
+    // Disable fetching suggestions until user types again
+    setShouldFetchSuggestions(false);
     setShowSuggestions(false);
   };
 
@@ -160,8 +169,9 @@ const SearchPage: React.FC = () => {
     e.preventDefault();
     if (!query.trim()) return;
 
-    // Close suggestions if open
+    // Close suggestions and disable further fetching for this search flow
     setShowSuggestions(false);
+    setShouldFetchSuggestions(false);
 
     setLoading(true);
     setResults(null);
@@ -174,7 +184,6 @@ const SearchPage: React.FC = () => {
       
       const data = await searchProperties(criteria);
       
-      // If we got here, search succeeded. Refresh usage count.
       refreshUser();
       
       setResults(data);
@@ -187,7 +196,6 @@ const SearchPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error(err);
-      // Check for limit error specifically
       if (err.message && err.message.includes("Limit Exceeded")) {
           setError(err.message);
       } else {
@@ -238,8 +246,9 @@ const SearchPage: React.FC = () => {
                   <input
                     type="text"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onFocus={() => { if(suggestions.length > 0) setShowSuggestions(true); }}
+                    onChange={handleInputChange}
+                    // Only show suggestions on focus if we haven't locked them out
+                    onFocus={() => { if(suggestions.length > 0 && shouldFetchSuggestions) setShowSuggestions(true); }}
                     autoComplete="off"
                     placeholder={
                       activeTab === 'address' ? 'Enter full property address...' :
@@ -275,10 +284,10 @@ const SearchPage: React.FC = () => {
             )}
           </form>
 
-          {/* Autocomplete Dropdown */}
+          {/* Autocomplete Dropdown - Positioned Absolutely with high z-index */}
           {showSuggestions && suggestions.length > 0 && activeTab === 'address' && (
-            <div className="absolute left-8 right-8 top-full mt-1 bg-white border border-slate-200 rounded-b-xl shadow-xl z-30 overflow-hidden animate-fade-in-down origin-top">
-              <ul>
+            <div className="absolute left-8 right-8 top-full mt-2 bg-white border border-slate-200 rounded-lg shadow-xl z-50 overflow-hidden animate-fade-in-down origin-top ring-1 ring-black ring-opacity-5">
+              <ul className="max-h-60 overflow-y-auto">
                 {suggestions.map((item) => (
                   <li 
                     key={item.place_id}
@@ -290,7 +299,7 @@ const SearchPage: React.FC = () => {
                   </li>
                 ))}
               </ul>
-              <div className="px-4 py-1.5 bg-slate-50 border-t border-slate-100 flex justify-end">
+              <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 flex justify-end">
                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Address Suggestions</span>
               </div>
             </div>
@@ -341,7 +350,11 @@ const SearchPage: React.FC = () => {
                       </div>
                       <div>
                          <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Lot Size</div>
-                         <div className="font-semibold text-slate-800 text-sm">{property.extended?.lot?.lotSizeSqFt ? `${property.extended.lot.lotSizeSqFt.toLocaleString()} sqft` : '-'}</div>
+                         <div className="font-semibold text-slate-800 text-sm">
+                            {property.extended?.lot?.lotSizeAcres 
+                                ? `${property.extended.lot.lotSizeAcres} acres` 
+                                : '-'}
+                         </div>
                       </div>
                       <div>
                          <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Bed / Bath</div>
@@ -365,7 +378,7 @@ const SearchPage: React.FC = () => {
                   {property.meta?.transactionDataAvailable && (
                     <div className="flex flex-wrap gap-2 text-xs mt-1">
                         <div className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded border border-blue-100">
-                            <strong>Liens:</strong> {property.lienSummary.totalCount}
+                            <strong>Open Mortgages:</strong> {property.lienSummary.totalCount}
                         </div>
                     </div>
                   )}

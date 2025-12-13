@@ -1,15 +1,15 @@
 
-import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord, LienSummary, ActiveMortgage } from '../types';
+import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord, LienSummary, ActiveMortgage, DetailedMortgage } from '../types';
 import { authService } from './authService';
+import { CONFIG } from '../config';
 
 // ---
-// !! IMPORTANT !!
+// API Key managed in ../config.ts via Environment Variables
 // ---
-// You MUST replace the placeholder API key below with your own valid ATTOM API key
-// to fetch live property data.
-const ATTOM_API_KEY = '0a9b00288d0c227353a398682188a855';
+const ATTOM_API_KEY = CONFIG.ATTOM_API_KEY;
 // ---
 
+// Hardcoded endpoints based on ATTOM API V1.0.0 Documentation
 const ATTOM_PROPERTY_API_BASE = 'https://api.gateway.attomdata.com/propertyapi/v1.0.0';
 const ATTOM_TRANSACTION_API_BASE = 'https://api.gateway.attomdata.com/transactionapi/v1.0.0';
 
@@ -60,14 +60,17 @@ const fetchAttom = async (base: string, endpoint: string, params: Record<string,
   // 1. Check Rate Limit before initiating request
   const allowed = authService.checkAndIncrementUsage();
   if (!allowed) {
-      // Throw a specific error that the UI can catch
       throw new Error("Monthly Request Limit Exceeded. Please contact your administrator for additional credits.");
   }
 
   const apiKey = getAttomApiKey();
-  if (!apiKey || apiKey === 'YOUR_ATTOM_API_KEY_HERE') {
-      throw new Error("ATTOM API Key is not configured. Please set it in attomService.ts");
+  
+  // PRODUCTION CHECK: Ensure key exists
+  if (!apiKey || apiKey.length === 0) {
+      console.error("Missing ATTOM API Key. Ensure REACT_APP_ATTOM_API_KEY is set in your environment.");
+      throw new Error("Configuration Error: API Key missing. Please check your .env file.");
   }
+
   const url = new URL(`${base}${endpoint}`);
   Object.keys(params).forEach(key => {
     if (params[key]) url.searchParams.append(key, params[key]);
@@ -83,15 +86,20 @@ const fetchAttom = async (base: string, endpoint: string, params: Record<string,
     });
 
     if (!response.ok) {
-      if (response.status === 403 || response.status === 401) {
-          console.warn(`[ATTOM API Restricted] ${base}${endpoint} - Key may not support this endpoint.`);
-          throw new Error("API Key Restricted");
+      if (response.status === 404) {
+          return null; // Graceful handling for missing data
       }
+      if (response.status === 403 || response.status === 401) {
+          console.warn(`[ATTOM API Restricted] ${base}${endpoint} - Invalid Key or Permissions.`);
+          throw new Error("Access Denied: Invalid API Key or Subscription Level.");
+      }
+      
       let errorMsg = response.statusText;
       try {
           const errJson = await response.json();
           if (errJson.status?.msg) errorMsg = errJson.status.msg;
       } catch (e) { /* ignore */ }
+      
       console.error(`[ATTOM API Error] ${response.status} ${errorMsg} for ${base}${endpoint}`);
       throw new Error(`API Error (${response.status}): ${errorMsg}`);
     }
@@ -99,6 +107,9 @@ const fetchAttom = async (base: string, endpoint: string, params: Record<string,
     const json = await response.json();
     return json;
   } catch (error) {
+    if (error instanceof Error && error.message.includes("API Error")) throw error;
+    if (error instanceof Error && error.message.includes("Configuration Error")) throw error;
+    
     console.error(`[ATTOM API Failed] ${base}${endpoint}`, error);
     throw error;
   }
@@ -185,7 +196,8 @@ const processTransactions = (
 
   const addTransaction = (event: TransactionEvent) => {
     // Deduplicate based on a composite key
-    const key = `${event.recordingDate}-${event.documentType}-${event.originalAmount}`;
+    // normalized to lowercase to prevent duplicates from different endpoints
+    const key = `${event.recordingDate}-${(event.documentType || '').toLowerCase()}-${event.originalAmount}`;
     if (!transactionKeys.has(key)) {
       transactionHistory.push(event);
       transactionKeys.add(key);
@@ -341,19 +353,65 @@ const mapAttomResponseToProperty = (
     lastUpdated: avmDataExtracted?.date || new Date().toISOString().split('T')[0] 
   };
 
-  const rawAvmHistory = avmHistoryJson?.property?.[0]?.avmhistory || [];
-  const avmHistory: AVMHistoryRecord[] = Array.isArray(rawAvmHistory) ? rawAvmHistory.map((h: any) => ({
-    eventDate: h.eventDate, amount: { value: h.amount?.value || 0, high: h.amount?.high || 0, low: h.amount?.low || 0, scr: h.amount?.scr || 0, fsd: h.amount?.fsd || 0 }
-  })) : [];
+  const avmHistory: AVMHistoryRecord[] = []; // Deprecated / unused
 
-  const openLiens = transactionHistory.filter(m => m.eventCategory === 'Mortgage' && m.status === 'Open');
+  // --- Calculate Open Mortgages from Profile Data ---
+  const mortgageProfile = assessment.mortgage || {};
+  let mortgageCount = 0;
+  let mortgageTotalAmount = 0;
+  const mortgageDetails: DetailedMortgage[] = [];
+
+  // Parse First Concurrent
+  if (mortgageProfile.FirstConcurrent && mortgageProfile.FirstConcurrent.amount > 0) {
+      mortgageCount++;
+      mortgageTotalAmount += mortgageProfile.FirstConcurrent.amount;
+      
+      mortgageDetails.push({
+          position: 1,
+          amount: mortgageProfile.FirstConcurrent.amount,
+          lender: mortgageProfile.FirstConcurrent.lenderLastName || 'Unknown Lender',
+          recordingDate: mortgageProfile.FirstConcurrent.date || 'N/A',
+          loanType: mortgageProfile.FirstConcurrent.loanTypeCode || 'Unknown',
+          termMonths: parseInt(mortgageProfile.FirstConcurrent.term || '0', 10),
+          dueDate: mortgageProfile.FirstConcurrent.dueDate,
+          documentNumber: mortgageProfile.FirstConcurrent.trustDeedDocumentNumber || mortgageProfile.FirstConcurrent.ident,
+          interestRateType: 'Unknown' // Not explicit in basic profile
+      });
+  }
+  
+  // Parse Second Concurrent
+  if (mortgageProfile.SecondConcurrent && mortgageProfile.SecondConcurrent.amount > 0) {
+      mortgageCount++;
+      mortgageTotalAmount += mortgageProfile.SecondConcurrent.amount;
+      
+      mortgageDetails.push({
+          position: 2,
+          amount: mortgageProfile.SecondConcurrent.amount,
+          lender: mortgageProfile.SecondConcurrent.lenderLastName || 'Unknown Lender',
+          recordingDate: mortgageProfile.SecondConcurrent.date || 'N/A',
+          loanType: mortgageProfile.SecondConcurrent.loanTypeCode || 'Unknown',
+          termMonths: parseInt(mortgageProfile.SecondConcurrent.term || '0', 10),
+          dueDate: mortgageProfile.SecondConcurrent.dueDate,
+          documentNumber: mortgageProfile.SecondConcurrent.trustDeedDocumentNumber || mortgageProfile.SecondConcurrent.ident,
+          interestRateType: 'Unknown'
+      });
+  }
+  
+  // Fallback to transaction history logic only if needed, but profile data is preferred for the summary.
+  const openLiensFromTx = transactionHistory.filter(m => m.eventCategory === 'Mortgage' && m.status === 'Open');
   const lastRefi = transactionHistory.find(m => m.eventCategory === 'Mortgage');
+  
+  // If we have no profile mortgages but have transaction history, use that for count
+  const effectiveMortgageCount = mortgageCount > 0 ? mortgageCount : openLiensFromTx.length;
+  const effectiveMortgageAmount = mortgageTotalAmount > 0 ? mortgageTotalAmount : openLiensFromTx.reduce((sum, lien) => sum + (lien.originalAmount || 0), 0);
+
   const lienSummary = {
-    totalCount: openLiens.length, totalAmount: openLiens.reduce((sum, lien) => sum + (lien.originalAmount || 0), 0),
-    lastRefiDate: lastRefi ? lastRefi.recordingDate : null
+    totalCount: effectiveMortgageCount, 
+    totalAmount: effectiveMortgageAmount,
+    lastRefiDate: mortgageProfile.FirstConcurrent?.date || lastRefi?.recordingDate || null
   };
 
-  const primaryLoan = openLiens.find(m => m.lienPosition === 1) || openLiens[0];
+  const primaryLoan = openLiensFromTx.find(m => m.lienPosition === 1) || openLiensFromTx[0];
   const ltv = avmJson?.property?.[0]?.avm?.loanToValue || p.avm?.loanToValue;
   const activeMortgage = {
     currentValue: (ltv && avmAmount) ? avmAmount * ltv : undefined,
@@ -365,6 +423,77 @@ const mapAttomResponseToProperty = (
   const ownerSource = p.owner || assessment.owner || {};
   const ownerName = ownerSource.owner1?.fullName || 'Unknown Owner';
   const ownerMailing = ownerSource.mailingAddressOneLine || '';
+
+  // --- Extract Last Sale ---
+  const saleInfo = p.sale || {};
+  let lastSaleAmount = 0;
+  if (saleInfo.amount && typeof saleInfo.amount === 'object') {
+      lastSaleAmount = saleInfo.amount.saleAmt || 0;
+  } else if (typeof saleInfo.amount === 'number') {
+      lastSaleAmount = saleInfo.amount;
+  } else if (saleInfo.saleAmountData && saleInfo.saleAmountData.saleAmt) {
+      lastSaleAmount = saleInfo.saleAmountData.saleAmt;
+  }
+
+  const lastSaleDate = saleInfo.saleTransDate || saleInfo.saleRecDate || (saleInfo.amount ? saleInfo.amount.saleRecDate : null);
+  
+  // Check the nested amount object for saleTransType
+  const lastSaleType = 
+    (saleInfo.amount && saleInfo.amount.saleTransType) || 
+    saleInfo.saleTransType || 
+    saleInfo.saleType || 
+    'Unknown';
+
+  const lastSale = lastSaleAmount > 0 ? {
+      amount: lastSaleAmount,
+      date: lastSaleDate || 'N/A',
+      type: lastSaleType,
+      sellerName: saleInfo.sellerName || 'Unknown'
+  } : null;
+
+
+  // --- Extract Tax and Delinquency Information ---
+  const taxSrc = assessment.tax || {};
+  const assessedSrc = assessment.assessed || {};
+  const delinquentSrc = assessment.delinquent || null;
+
+  const recentTaxAmount = taxSrc.taxAmt || 0;
+  const recentTaxYear = taxSrc.taxYear ? parseInt(taxSrc.taxYear) : (new Date().getFullYear() - 1);
+  const assessedLandValue = assessedSrc.assdLandValue || 0;
+  const totalAssessedValue = assessedSrc.assdTtlValue || 0;
+  
+  // Landshare Calculation
+  const landShare = totalAssessedValue > 0 ? (assessedLandValue / totalAssessedValue) : 0;
+
+  // Delinquency Logic
+  let relevantDelinquentYear = undefined;
+  if (delinquentSrc && delinquentSrc.taxYear) {
+      const dYear = parseInt(delinquentSrc.taxYear);
+      const saleDate = lastSale ? new Date(lastSale.date) : null;
+      
+      // "If the delinquency date is older than the most recent sale date, then it should be excluded"
+      if (saleDate && !isNaN(saleDate.getTime())) {
+          const saleYear = saleDate.getFullYear();
+          // Assuming delinquency year refers to the tax year, which is usually calendar year.
+          // If Delinquent Year >= Sale Year, it's relevant (occurred during or after ownership start year approx)
+          // Actually, precise logic: If dYear < saleYear, assume cleared at sale.
+          if (dYear >= saleYear) {
+              relevantDelinquentYear = dYear;
+          }
+      } else {
+          // No sale date available, assume delinquency is relevant
+          relevantDelinquentYear = dYear;
+      }
+  }
+
+  const taxInfo = {
+      recentTaxAmount,
+      recentTaxYear,
+      delinquentYear: relevantDelinquentYear,
+      landShare,
+      assessedLandValue,
+      totalAssessedValue
+  };
 
   return {
     id, 
@@ -388,9 +517,12 @@ const mapAttomResponseToProperty = (
     avmHistory, 
     lienSummary, 
     transactionHistory, 
+    mortgageDetails,
     taxHistory, 
     extended, 
     activeMortgage,
+    lastSale,
+    taxInfo, // Include Tax Info
     meta: {
         isMock: false,
         transactionDataAvailable
@@ -417,6 +549,10 @@ const generateMockProperty = (id: number): Property => {
           { id: 'mock-txn-2', recordingDate: '2022-03-10', documentType: 'Deed of Trust', lienPosition: 2, originalAmount: 150000, loanType: 'HELOC', lenderOrBuyerName: 'Second City Bank', status: 'Open', eventCategory: 'Mortgage', term: '15 Years', interestRateMode: 'Variable' },
            { id: 'mock-txn-3', recordingDate: '2015-03-10', documentType: 'Grant Deed', originalAmount: 800000, lenderOrBuyerName: 'John Doe', sellerName: 'Jane Smith', status: 'Sold', eventCategory: 'Sale' }
         ],
+        mortgageDetails: [
+            { position: 1, amount: 500000, lender: 'Mock Lender LLC', recordingDate: '2021-06-15', loanType: 'Conventional', termMonths: 360, dueDate: '2051-07-01', documentNumber: '123456' },
+            { position: 2, amount: 150000, lender: 'Second City Bank', recordingDate: '2022-03-10', loanType: 'HELOC', termMonths: 180, dueDate: '2037-04-01', documentNumber: '789012' }
+        ],
         taxHistory: [{ year: 2023, assessedLandValue: 400000, assessedImprovementValue: 600000, totalAssessedValue: 1000000, taxableValue: 1000000, taxAmount: 12500, status: 'Paid', documents: [] }],
         extended: {
           utilities: { heatingFuel: 'Gas', heatingType: 'Forced Air' },
@@ -428,6 +564,8 @@ const generateMockProperty = (id: number): Property => {
           lot: { lotSizeSqFt: 5000, lotSizeAcres: 0.11 }
         },
         activeMortgage: { currentValue: 500000, originalAmount: 500000, originationDate: '2021-06-15', lender: 'Mock Lender LLC' },
+        lastSale: { amount: 800000, date: '2015-03-10', type: 'Resale', sellerName: 'Jane Smith' },
+        taxInfo: { recentTaxAmount: 12500, recentTaxYear: 2023, landShare: 0.4, assessedLandValue: 400000, totalAssessedValue: 1000000, delinquentYear: undefined },
         meta: { isMock: true, transactionDataAvailable: true }
     };
     return base as Property;
@@ -524,6 +662,10 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
         if (error instanceof Error && error.message.includes("Limit Exceeded")) {
             throw error;
         }
+        // Re-throw configuration errors so the UI can see them
+        if (error instanceof Error && error.message.includes("Configuration Error")) {
+            throw error;
+        }
         console.error("Search failed completely", error);
         return [];
     }
@@ -537,35 +679,31 @@ export const getPropertyProfile = async (id: number): Promise<Property | null> =
     const attomId = id.toString();
     const params = { attomId: attomId };
     
-    // We execute these in parallel to ensure "Open Liens" count is accurate on load
-    // while keeping performance relatively high.
-    // 1. Profile Data (Basic Details, AVM)
-    // 2. Transaction Data (For accurate Open Liens count)
-    // 3. AVM Data (For accurate Valuation)
-    const [detailRes, transactionRes, avmRes] = await Promise.all([
+    // Optimized: Only fetch Profile and AVM initially
+    // The "Open Mortgages" summary is now derived from the profile data (expandedprofile).
+    // Transaction history and full mortgage history are lazy loaded.
+    const [detailRes, avmRes] = await Promise.all([
         fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/expandedprofile', params)
             .catch(() => fetchAttom(ATTOM_PROPERTY_API_BASE, '/property/basicprofile', params)),
-        fetchAttom(ATTOM_TRANSACTION_API_BASE, '/allevents/detail', params)
-            .catch(() => null), // If transactions fail/restrict, we still show the profile
         fetchAttom(ATTOM_PROPERTY_API_BASE, '/attomavm/detail', params)
             .catch(() => null)
     ]);
     
+    if (!detailRes) return null; // If base profile is 404/missing, return null
+
     return mapAttomResponseToProperty(
         detailRes, 
         avmRes, // Pass the specific AVM response
-        undefined, // mortgage (covered in allevents)
-        undefined, // tax (lazy loaded)
+        undefined, // mortgageRes (deferred)
+        undefined, // tax (deferred)
         undefined, // avm history (removed)
-        undefined, // sales (covered in allevents)
-        transactionRes, 
-        !!(transactionRes?.property?.[0]?.transactionevent?.length)
+        undefined, // sales (deferred)
+        undefined, // transactionRes (deferred)
+        false // transactionDataAvailable (will be true after lazy load)
     );
 };
 
 export const getPropertyTransactions = async (id: number): Promise<{ transactionHistory: TransactionEvent[], lienSummary: LienSummary, activeMortgage: ActiveMortgage, meta: { transactionDataAvailable: boolean } }> => {
-    // This function can still be used if we need to re-fetch or if we changed logic,
-    // but primarily the data is now loaded via getPropertyProfile.
     if (id === 99999) {
         const mock = generateMockProperty(id);
         return { 
@@ -583,8 +721,10 @@ export const getPropertyTransactions = async (id: number): Promise<{ transaction
     
     try {
         const res = await fetchAttom(ATTOM_TRANSACTION_API_BASE, '/allevents/detail', params);
-        transactionEventsData = res;
-        transactionDataAvailable = !!(res?.property?.[0]?.transactionevent?.length);
+        if (res) {
+            transactionEventsData = res;
+            transactionDataAvailable = !!(res?.property?.[0]?.transactionevent?.length);
+        }
     } catch(e) { /* ignore */ }
     
     // Reuse helper to process just transactions

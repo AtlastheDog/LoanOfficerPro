@@ -1,8 +1,8 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X } from 'lucide-react';
-import { getPropertyProfile, getPropertyTax } from '../services/attomService';
+import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X, Hash, User, Landmark, Percent } from 'lucide-react';
+import { getPropertyProfile, getPropertyTax, getPropertyTransactions } from '../services/attomService';
 import { analyzeUccRisk, UccAnalysisResult } from '../services/geminiService';
 import { Property, TransactionEvent } from '../types';
 
@@ -151,8 +151,9 @@ const PropertyDetailPage: React.FC = () => {
   const [isAllLiensOpen, setIsAllLiensOpen] = useState(false);
   const [isTaxHistoryOpen, setIsTaxHistoryOpen] = useState(false);
 
-  const [transactionsLoaded, setTransactionsLoaded] = useState(true);
-  const [loadingTransactions, setLoadingTransactions] = useState(false);
+  // Lazy Loading States
+  const [historyDataLoaded, setHistoryDataLoaded] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [taxLoaded, setTaxLoaded] = useState(false);
   const [loadingTax, setLoadingTax] = useState(false);
 
@@ -164,7 +165,8 @@ const PropertyDetailPage: React.FC = () => {
         try {
           const data = await getPropertyProfile(parseInt(id, 10));
           setProperty(data);
-          setTransactionsLoaded(true); 
+          // Note: Full transaction history is NOT loaded yet.
+          // Open Mortgage details (concurrents) are loaded via profile data.
         } catch (error: any) {
           console.error("Failed to load property", error);
           setError(error.message || "An unexpected error occurred while loading property details.");
@@ -176,8 +178,35 @@ const PropertyDetailPage: React.FC = () => {
     fetchProperty();
   }, [id]);
 
-  const handleToggleTransactions = async (isOpenNow: boolean, setOpenState: (v: boolean) => void) => {
-    setOpenState(isOpenNow);
+  const handleToggleTransactions = (isOpenNow: boolean) => {
+    setIsOpenMortgageLiensOpen(isOpenNow);
+  };
+
+  const handleToggleAllLiens = async (isOpenNow: boolean) => {
+      setIsAllLiensOpen(isOpenNow);
+      // Fetch transaction history only if opening and not yet loaded
+      if (isOpenNow && !historyDataLoaded && property && !loadingHistory) {
+          setLoadingHistory(true);
+          try {
+              const data = await getPropertyTransactions(property.id);
+              
+              setProperty(prev => {
+                  if (!prev) return null;
+                  return { 
+                      ...prev, 
+                      transactionHistory: data.transactionHistory,
+                      // We can optionally update lienSummary here if transaction history provides better count
+                      lienSummary: data.lienSummary.totalCount > prev.lienSummary.totalCount ? data.lienSummary : prev.lienSummary,
+                      meta: { ...prev.meta, transactionDataAvailable: data.meta.transactionDataAvailable }
+                  };
+              });
+              setHistoryDataLoaded(true);
+          } catch(e) {
+              console.error("Failed to load transactions", e);
+          } finally {
+              setLoadingHistory(false);
+          }
+      }
   };
 
   const handleToggleTax = async (isOpenNow: boolean) => {
@@ -207,11 +236,9 @@ const PropertyDetailPage: React.FC = () => {
       });
   }, [property]);
 
-  const openLiens = useMemo(() => {
+  const mortgageDetails = useMemo(() => {
       if (!property) return [];
-      return property.transactionHistory
-          .filter(t => t.eventCategory === 'Mortgage' && t.status === 'Open')
-          .sort((a, b) => (a.lienPosition || 99) - (b.lienPosition || 99));
+      return property.mortgageDetails || [];
   }, [property]);
 
   const handleAnalyzeUcc = async () => {
@@ -248,6 +275,22 @@ const PropertyDetailPage: React.FC = () => {
       const result = parts.join(' / ');
       return result.length > 0 ? result : '-';
   };
+  
+  const formatTerm = (months: number) => {
+      if (!months) return '--';
+      const years = (months / 12).toFixed(1);
+      return `${months} months (${years} years)`;
+  };
+
+  const formatDate = (dateStr: string) => {
+      if (!dateStr || dateStr === 'N/A') return '--';
+      // Expecting YYYY-MM-DD
+      const [year, month, day] = dateStr.split('-');
+      if (year && month && day) {
+          return `${month}/${day}/${year}`;
+      }
+      return dateStr;
+  };
 
   if (loading) {
     return (
@@ -279,7 +322,7 @@ const PropertyDetailPage: React.FC = () => {
 
   if (!property) return null;
 
-  const { extended } = property;
+  const { extended, lastSale, taxInfo } = property;
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
@@ -325,12 +368,112 @@ const PropertyDetailPage: React.FC = () => {
               <div className="text-slate-400 text-xs font-bold uppercase">Bed / Bath</div>
               <div className="text-xl font-semibold text-slate-800">{property.details.bedrooms || '-'} / {property.details.bathrooms || '-'}</div>
             </div>
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <div className="text-slate-400 text-xs font-bold uppercase">Open Liens</div>
-              <div className="text-xl font-semibold text-slate-800">
-                  {transactionsLoaded ? property.lienSummary.totalCount : '-'}
+            <div className={`p-4 rounded-lg transition-colors ${property.lienSummary.totalCount > 1 ? 'bg-indigo-50 border border-indigo-100' : 'bg-slate-50'}`}>
+              <div className={`text-xs font-bold uppercase ${property.lienSummary.totalCount > 1 ? 'text-indigo-600' : 'text-slate-400'}`}>Open Mortgages</div>
+              <div className={`text-xl font-semibold ${property.lienSummary.totalCount > 1 ? 'text-indigo-900' : 'text-slate-800'}`}>
+                  {property.lienSummary.totalCount}
               </div>
             </div>
+          </div>
+          
+          {/* New Highlight Section for Last Sale and Tax Info */}
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+               {/* Last Sale Highlight */}
+               <div className="bg-white rounded-lg p-6 border border-slate-200 shadow-sm relative overflow-hidden group">
+                   <div className="flex items-center space-x-2 mb-4 border-b border-slate-100 pb-3">
+                       <div className="p-1.5 bg-emerald-50 rounded text-emerald-600">
+                           <DollarSign className="h-4 w-4" />
+                       </div>
+                       <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Last Sale Information</h3>
+                   </div>
+               
+                   {lastSale ? (
+                       <div className="grid grid-cols-2 gap-6">
+                           <div>
+                               <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Sale Amount</p>
+                               <p className="text-2xl font-bold text-slate-900">${lastSale.amount.toLocaleString()}</p>
+                           </div>
+                           <div>
+                               <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Transaction Type</p>
+                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                                   {lastSale.type}
+                               </span>
+                           </div>
+                           <div>
+                               <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Recording Date</p>
+                               <div className="flex items-center text-slate-700 font-medium">
+                                   <Calendar className="h-4 w-4 mr-2 text-slate-400" />
+                                   {formatDate(lastSale.date)}
+                               </div>
+                           </div>
+                           <div>
+                               <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Seller Name</p>
+                               <div className="flex items-center text-slate-700 font-medium truncate" title={lastSale.sellerName}>
+                                   <User className="h-4 w-4 mr-2 text-slate-400" />
+                                   <span className="truncate">{lastSale.sellerName || 'Unknown'}</span>
+                               </div>
+                           </div>
+                       </div>
+                   ) : (
+                       <div className="flex flex-col items-center justify-center py-6 text-center">
+                           <p className="text-slate-400 font-medium">No prior sale information available.</p>
+                       </div>
+                   )}
+               </div>
+               
+               {/* Tax Information Highlight */}
+               <div className="bg-white rounded-lg p-6 border border-slate-200 shadow-sm relative overflow-hidden group">
+                   <div className="flex items-center space-x-2 mb-4 border-b border-slate-100 pb-3">
+                       <div className="p-1.5 bg-indigo-50 rounded text-indigo-600">
+                           <Landmark className="h-4 w-4" />
+                       </div>
+                       <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Tax Information</h3>
+                   </div>
+               
+                   <div className="grid grid-cols-2 gap-6">
+                       <div>
+                           <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Recent Tax Amount</p>
+                           <p className="text-2xl font-bold text-slate-900">
+                               {taxInfo.recentTaxAmount > 0 ? `$${taxInfo.recentTaxAmount.toLocaleString()}` : 'N/A'}
+                           </p>
+                           <div className="mt-1 flex items-center text-xs text-slate-500 font-medium">
+                               <span>Tax Year: {taxInfo.recentTaxYear || 'N/A'}</span>
+                           </div>
+                       </div>
+                       
+                       <div>
+                           <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Delinquency Status</p>
+                           {taxInfo.delinquentYear ? (
+                               <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-red-50 text-red-700 border border-red-100 mt-1">
+                                   <AlertCircle className="h-3 w-3 mr-1.5" />
+                                   <span>Delinquent ({taxInfo.delinquentYear})</span>
+                               </div>
+                           ) : (
+                               <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-green-50 text-green-700 border border-green-100 mt-1">
+                                   <CheckCircle className="h-3 w-3 mr-1.5" />
+                                   <span>No Active Delinquencies</span>
+                               </div>
+                           )}
+                       </div>
+
+                       <div className="col-span-2 mt-1">
+                           <p className="text-xs text-slate-500 uppercase font-semibold mb-2 flex items-center justify-between">
+                               <span>Landshare of Assessed Value</span>
+                               <span className="text-slate-900 font-bold">{(taxInfo.landShare * 100).toFixed(1)}%</span>
+                           </p>
+                           <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                                <div 
+                                    className="h-2.5 bg-indigo-500 rounded-full transition-all duration-1000" 
+                                    style={{ width: `${taxInfo.landShare * 100}%` }}
+                                ></div>
+                           </div>
+                           <div className="flex justify-between mt-1 text-[10px] text-slate-400">
+                                <span>Land: ${taxInfo.assessedLandValue.toLocaleString()}</span>
+                                <span>Total: ${taxInfo.totalAssessedValue.toLocaleString()}</span>
+                           </div>
+                       </div>
+                   </div>
+               </div>
           </div>
         </div>
       </div>
@@ -414,88 +557,83 @@ const PropertyDetailPage: React.FC = () => {
         )}
       </div>
 
-      {/* Collapsible Open Mortgage Liens Section */}
+      {/* Collapsible Open Mortgages Section */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
         <button
-            onClick={() => handleToggleTransactions(!isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen)}
+            onClick={() => handleToggleTransactions(!isOpenMortgageLiensOpen)}
             className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
         >
             <div className="flex items-center space-x-2">
                 <ShieldCheck className="h-5 w-5 text-blue-600" />
-                <h2 className="text-lg font-bold text-slate-900">Open Mortgage Liens</h2>
+                <h2 className="text-lg font-bold text-slate-900">Open Mortgages</h2>
             </div>
             {isOpenMortgageLiensOpen ? <ChevronUp className="h-5 w-5 text-slate-500" /> : <ChevronDown className="h-5 w-5 text-slate-500" />}
         </button>
         
         {isOpenMortgageLiensOpen && (
             <div className="p-6 animate-fade-in">
-                {loadingTransactions ? (
-                    <div className="flex justify-center py-6 text-slate-500">
-                        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading mortgage details...
-                    </div>
-                ) : (
-                    <>
-                        <div className="grid gap-6 md:grid-cols-2">
-                            {(openLiens.length > 0 ? openLiens : [null]).map((lien, index) => (
-                                <div key={lien ? lien.id : 'placeholder'} className={`border border-slate-200 rounded-lg bg-white shadow-sm hover:shadow-md transition-shadow group overflow-hidden ${!lien ? 'opacity-70' : ''}`}>
-                                    <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex flex-col space-y-3">
-                                        <div className="flex justify-between items-start">
-                                            <div className="flex items-center space-x-2">
-                                                <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
-                                                    lien?.lienPosition === 1 
-                                                    ? 'bg-blue-50 text-blue-700 border-blue-100' 
-                                                    : (lien ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-slate-100 text-slate-500 border-slate-200')
-                                                }`}>
-                                                    {lien?.lienPosition ? `${lien.lienPosition}${getOrdinalSuffix(lien.lienPosition)} Position` : 'Primary Position (N/A)'}
-                                                </span>
-                                                <div className="flex items-center space-x-1 text-xs text-slate-500 font-medium">
-                                                    <Calendar className="h-3 w-3" />
-                                                    <span>Recorded Date: {lien?.recordingDate || '--'}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-0.5">Original Loan Amount</div>
-                                            <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                                                {lien ? `$${lien.originalAmount.toLocaleString()}` : '--'}
-                                            </div>
+                {/* Mortgage Details are populated from Profile Data, no loading state needed unless profile is loading (handled globally) */}
+                <div className="grid gap-6 md:grid-cols-2">
+                    {(mortgageDetails.length > 0 ? mortgageDetails : [null]).map((lien, index) => (
+                        <div key={lien ? `${lien.position}-${index}` : 'placeholder'} className={`border border-slate-200 rounded-lg bg-white shadow-sm hover:shadow-md transition-shadow group overflow-hidden ${!lien ? 'opacity-70' : ''}`}>
+                            <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex flex-col space-y-3">
+                                <div className="flex justify-between items-start">
+                                    <div className="flex items-center space-x-2">
+                                        <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
+                                            lien?.position === 1 
+                                            ? 'bg-blue-50 text-blue-700 border-blue-100' 
+                                            : (lien ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-slate-100 text-slate-500 border-slate-200')
+                                        }`}>
+                                            {lien?.position ? `${lien.position}${getOrdinalSuffix(lien.position)} Position` : 'Primary Position (N/A)'}
+                                        </span>
+                                    </div>
+                                </div>
+                                <div>
+                                    <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-0.5">Original Loan Amount</div>
+                                    <div className="text-2xl font-bold text-slate-900 tracking-tight">
+                                        {lien ? `$${lien.amount.toLocaleString()}` : '--'}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="p-5 space-y-4">
+                                <div>
+                                    <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-1">Recorded Date</div>
+                                    <div className="font-semibold text-slate-800 text-sm leading-snug">
+                                        {formatDate(lien?.recordingDate || '')}
+                                    </div>
+                                </div>
+                                
+                                <div className="grid grid-cols-3 gap-3 pt-2">
+                                    <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                        <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Loan Type</div>
+                                        <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.loanType}>
+                                            {lien?.loanType || '--'}
                                         </div>
                                     </div>
-
-                                    <div className="p-5 space-y-4">
-                                        <div>
-                                            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold mb-1">Owner / Lender</div>
-                                            <div className="font-semibold text-slate-800 text-sm leading-snug">
-                                                {lien?.lenderOrBuyerName || '--'}
-                                            </div>
+                                    <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                        <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Due Date</div>
+                                        <div className="text-sm font-semibold text-slate-700 truncate" title={formatDate(lien?.dueDate || '')}>
+                                            {formatDate(lien?.dueDate || '')}
                                         </div>
-                                        
-                                        <div className="grid grid-cols-3 gap-3 pt-2">
-                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
-                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Loan Type</div>
-                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.loanType}>
-                                                    {lien?.loanType || '--'}
-                                                </div>
-                                            </div>
-                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
-                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Interest Rate Type</div>
-                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.interestRateMode}>
-                                                    {lien?.interestRateMode || '--'}
-                                                </div>
-                                            </div>
-                                            <div className="bg-slate-50 rounded p-2 border border-slate-100">
-                                                <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Term</div>
-                                                <div className="text-sm font-semibold text-slate-700 truncate" title={lien?.term}>
-                                                    {lien?.term || '--'}
-                                                </div>
-                                            </div>
+                                    </div>
+                                    <div className="bg-slate-50 rounded p-2 border border-slate-100">
+                                        <div className="text-[10px] text-slate-400 uppercase font-bold mb-1">Term</div>
+                                        <div className="text-sm font-semibold text-slate-700 truncate" title={formatTerm(lien?.termMonths || 0)}>
+                                            {formatTerm(lien?.termMonths || 0)}
                                         </div>
                                     </div>
                                 </div>
-                            ))}
+                            </div>
                         </div>
-                    </>
-                )}
+                    ))}
+                    
+                    {mortgageDetails.length === 0 && (
+                        <div className="col-span-2 text-center py-6 text-slate-500 bg-slate-50 rounded-lg border border-slate-200 border-dashed">
+                            No open mortgages found in property profile.
+                        </div>
+                    )}
+                </div>
             </div>
         )}
       </div>
@@ -503,7 +641,7 @@ const PropertyDetailPage: React.FC = () => {
       {/* Collapsible View all Liens and Sale History */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
         <button
-            onClick={() => handleToggleTransactions(!isAllLiensOpen, setIsAllLiensOpen)}
+            onClick={() => handleToggleAllLiens(!isAllLiensOpen)}
             className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
         >
           <div className="flex items-center space-x-2">
@@ -514,7 +652,7 @@ const PropertyDetailPage: React.FC = () => {
         </button>
         {isAllLiensOpen && (
             <div className="overflow-x-auto animate-fade-in">
-              {loadingTransactions ? (
+              {loadingHistory ? (
                    <div className="flex justify-center py-6 text-slate-500 bg-white">
                         <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading full history...
                    </div>
@@ -585,7 +723,7 @@ const PropertyDetailPage: React.FC = () => {
                     {sortedTransactionHistory.length === 0 && (
                         <tr>
                         <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
-                            {property.meta?.transactionDataAvailable ? 'No transaction history available.' : 'Transaction history restricted by API Key.'}
+                            {property.meta?.transactionDataAvailable ? 'No transaction history available.' : 'Full transaction history has not been loaded.'}
                         </td>
                         </tr>
                     )}
