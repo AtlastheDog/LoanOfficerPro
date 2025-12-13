@@ -351,8 +351,8 @@ const SearchPage: React.FC = () => {
                       <div>
                          <div className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Lot Size</div>
                          <div className="font-semibold text-slate-800 text-sm">
-                            {property.extended?.lot?.lotSizeAcres 
-                                ? `${property.extended.lot.lotSizeAcres} acres` 
+                            {property.extended?.lot?.lotSizeSqFt 
+                                ? `${property.extended.lot.lotSizeSqFt.toLocaleString()} acres` 
                                 : '-'}
                          </div>
                       </div>

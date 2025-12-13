@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Home, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X, Hash, User, Landmark, Percent } from 'lucide-react';
+import { ArrowLeft, DollarSign, Activity, AlertCircle, CheckCircle, File, Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, ExternalLink, FileSearch, ShieldCheck, Calendar, Search, X, User, Landmark } from 'lucide-react';
 import { getPropertyProfile, getPropertyTax, getPropertyTransactions } from '../services/attomService';
 import { analyzeUccRisk, UccAnalysisResult } from '../services/geminiService';
 import { Property, TransactionEvent } from '../types';
@@ -49,7 +49,7 @@ const UccAnalysisDisplay: React.FC<{ result: UccAnalysisResult; propertyOwner: s
             <div className="p-6 border-b border-slate-100 flex items-start justify-between bg-gradient-to-r from-slate-50 to-white">
                 <div>
                     <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
-                        <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                        <ShieldCheck className="h-5 w-5 text-blue-600" />
                         <span>UCC Lien Intelligence</span>
                     </h3>
                     <p className="text-sm text-slate-500 mt-1">Analysis of fixture filings & state-level lien risk.</p>
@@ -146,7 +146,6 @@ const PropertyDetailPage: React.FC = () => {
   const [analyzingUcc, setAnalyzingUcc] = useState(false);
   
   // Accordion States
-  const [isHomeDetailsOpen, setIsHomeDetailsOpen] = useState(false);
   const [isOpenMortgageLiensOpen, setIsOpenMortgageLiensOpen] = useState(true);
   const [isAllLiensOpen, setIsAllLiensOpen] = useState(false);
   const [isTaxHistoryOpen, setIsTaxHistoryOpen] = useState(false);
@@ -322,7 +321,7 @@ const PropertyDetailPage: React.FC = () => {
 
   if (!property) return null;
 
-  const { extended, lastSale, taxInfo } = property;
+  const { lastSale, taxInfo } = property;
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
@@ -342,10 +341,17 @@ const PropertyDetailPage: React.FC = () => {
             <div>
               <h1 className="text-3xl font-extrabold text-slate-900">{property.address.street}</h1>
               <p className="text-lg text-slate-600 mt-1">{property.address.city}, {property.address.state} {property.address.zip}</p>
-              <div className="flex items-center space-x-4 mt-4 text-sm text-slate-500">
-                <span className="bg-slate-100 px-3 py-1 rounded-full">APN: {property.apn}</span>
-                <span className="bg-slate-100 px-3 py-1 rounded-full">Owner: {property.owner.name}</span>
-                <span className="bg-slate-100 px-3 py-1 rounded-full capitalize">{property.details.propertyType}</span>
+              
+              <div className="flex flex-wrap items-center gap-3 mt-5">
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                      <span className="text-blue-500 mr-1.5 font-normal">APN:</span> {property.apn}
+                  </span>
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                      <span className="text-blue-500 mr-1.5 font-normal">Owner:</span> {property.owner.name}
+                  </span>
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100 capitalize">
+                      {property.details.propertyType}
+                  </span>
               </div>
             </div>
             <div className="mt-6 md:mt-0 text-right">
@@ -368,9 +374,9 @@ const PropertyDetailPage: React.FC = () => {
               <div className="text-slate-400 text-xs font-bold uppercase">Bed / Bath</div>
               <div className="text-xl font-semibold text-slate-800">{property.details.bedrooms || '-'} / {property.details.bathrooms || '-'}</div>
             </div>
-            <div className={`p-4 rounded-lg transition-colors ${property.lienSummary.totalCount > 1 ? 'bg-indigo-50 border border-indigo-100' : 'bg-slate-50'}`}>
-              <div className={`text-xs font-bold uppercase ${property.lienSummary.totalCount > 1 ? 'text-indigo-600' : 'text-slate-400'}`}>Open Mortgages</div>
-              <div className={`text-xl font-semibold ${property.lienSummary.totalCount > 1 ? 'text-indigo-900' : 'text-slate-800'}`}>
+            <div className={`p-4 rounded-lg transition-colors ${property.lienSummary.totalCount > 1 ? 'bg-blue-50 border border-blue-100' : 'bg-slate-50'}`}>
+              <div className={`text-xs font-bold uppercase ${property.lienSummary.totalCount > 1 ? 'text-blue-600' : 'text-slate-400'}`}>Open Mortgages</div>
+              <div className={`text-xl font-semibold ${property.lienSummary.totalCount > 1 ? 'text-blue-900' : 'text-slate-800'}`}>
                   {property.lienSummary.totalCount}
               </div>
             </div>
@@ -395,7 +401,7 @@ const PropertyDetailPage: React.FC = () => {
                            </div>
                            <div>
                                <p className="text-xs text-slate-500 uppercase font-semibold mb-1">Transaction Type</p>
-                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-slate-100 text-slate-600 border border-slate-200">
                                    {lastSale.type}
                                </span>
                            </div>
@@ -424,7 +430,7 @@ const PropertyDetailPage: React.FC = () => {
                {/* Tax Information Highlight */}
                <div className="bg-white rounded-lg p-6 border border-slate-200 shadow-sm relative overflow-hidden group">
                    <div className="flex items-center space-x-2 mb-4 border-b border-slate-100 pb-3">
-                       <div className="p-1.5 bg-indigo-50 rounded text-indigo-600">
+                       <div className="p-1.5 bg-blue-50 rounded text-blue-600">
                            <Landmark className="h-4 w-4" />
                        </div>
                        <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Tax Information</h3>
@@ -451,7 +457,7 @@ const PropertyDetailPage: React.FC = () => {
                            ) : (
                                <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium bg-green-50 text-green-700 border border-green-100 mt-1">
                                    <CheckCircle className="h-3 w-3 mr-1.5" />
-                                   <span>No Active Delinquencies</span>
+                                   <span>No Recorded Delinquencies</span>
                                </div>
                            )}
                        </div>
@@ -463,7 +469,7 @@ const PropertyDetailPage: React.FC = () => {
                            </p>
                            <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                                 <div 
-                                    className="h-2.5 bg-indigo-500 rounded-full transition-all duration-1000" 
+                                    className="h-2.5 bg-blue-600 rounded-full transition-all duration-1000" 
                                     style={{ width: `${taxInfo.landShare * 100}%` }}
                                 ></div>
                            </div>
@@ -476,85 +482,6 @@ const PropertyDetailPage: React.FC = () => {
                </div>
           </div>
         </div>
-      </div>
-
-      {/* Collapsible Home Details Section */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <button
-          onClick={() => setIsHomeDetailsOpen(!isHomeDetailsOpen)}
-          className="w-full px-6 py-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/50 hover:bg-slate-100 transition-colors"
-        >
-          <div className="flex items-center space-x-2">
-            <Home className="h-5 w-5 text-blue-600" />
-            <h2 className="text-lg font-bold text-slate-900">Home Details</h2>
-          </div>
-          {isHomeDetailsOpen ? <ChevronUp className="h-5 w-5 text-slate-500" /> : <ChevronDown className="h-5 w-5 text-slate-500" />}
-        </button>
-        {isHomeDetailsOpen && (
-          <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-8 text-sm animate-fade-in">
-             <div className="space-y-4">
-               <h3 className="font-semibold text-slate-900 border-b border-slate-100 pb-2 uppercase text-xs tracking-wider">Utilities & Systems</h3>
-               <div className="grid grid-cols-2 gap-y-2">
-                 <div className="text-slate-500">Heating Fuel</div>
-                 <div className="font-medium text-slate-800">{extended.utilities.heatingFuel}</div>
-                 <div className="text-slate-500">Heating System</div>
-                 <div className="font-medium text-slate-800">{extended.utilities.heatingType}</div>
-               </div>
-             </div>
-
-             <div className="space-y-4">
-               <h3 className="font-semibold text-slate-900 border-b border-slate-100 pb-2 uppercase text-xs tracking-wider">Structure & Exterior</h3>
-               <div className="grid grid-cols-2 gap-y-2">
-                 <div className="text-slate-500">Stories</div>
-                 <div className="font-medium text-slate-800">{extended.structure.levels || '-'}</div>
-                 <div className="text-slate-500">Effective Year</div>
-                 <div className="font-medium text-slate-800">{extended.structure.effectiveYearBuilt || '-'}</div>
-                 <div className="text-slate-500">Condition</div>
-                 <div className="font-medium text-slate-800">{extended.structure.condition || '-'}</div>
-                 <div className="text-slate-500">Construction</div>
-                 <div className="font-medium text-slate-800">{extended.structure.wallType || '-'}</div>
-                 <div className="text-slate-500">View</div>
-                 <div className="font-medium text-slate-800 capitalize">{extended.structure.view?.replace('VIEW - ', '').toLowerCase() || '-'}</div>
-               </div>
-             </div>
-
-             <div className="space-y-4">
-               <h3 className="font-semibold text-slate-900 border-b border-slate-100 pb-2 uppercase text-xs tracking-wider">Interior & Layout</h3>
-               <div className="grid grid-cols-2 gap-y-2">
-                 <div className="text-slate-500">Total Rooms</div>
-                 <div className="font-medium text-slate-800">{extended.rooms.roomsTotal || '-'}</div>
-                 <div className="text-slate-500">Basement</div>
-                 <div className="font-medium text-slate-800">{extended.interior.basementSize ? `${extended.interior.basementSize} sqft` : 'None'}</div>
-                 <div className="text-slate-500">Fireplaces</div>
-                 <div className="font-medium text-slate-800">{extended.interior.fireplaceCount || 0}</div>
-                 <div className="text-slate-500">Bath Fixtures</div>
-                 <div className="font-medium text-slate-800">{extended.rooms.bathFixtures || '-'}</div>
-               </div>
-             </div>
-             
-             <div className="space-y-4">
-               <h3 className="font-semibold text-slate-900 border-b border-slate-100 pb-2 uppercase text-xs tracking-wider">Parking & Garage</h3>
-               <div className="grid grid-cols-2 gap-y-2">
-                 <div className="text-slate-500">Type</div>
-                 <div className="font-medium text-slate-800">{extended.parking.type || 'None'}</div>
-                 <div className="text-slate-500">Area</div>
-                 <div className="font-medium text-slate-800">{extended.parking.size ? `${extended.parking.size} sqft` : '-'}</div>
-               </div>
-             </div>
-
-             <div className="space-y-4">
-               <h3 className="font-semibold text-slate-900 border-b border-slate-100 pb-2 uppercase text-xs tracking-wider">Dimensions</h3>
-               <div className="grid grid-cols-2 gap-y-2">
-                 <div className="text-slate-500">Gross Area</div>
-                 <div className="font-medium text-slate-800">{extended.size.gross ? `${extended.size.gross.toLocaleString()} sqft` : '-'}</div>
-                 <div className="text-slate-500">Ground Floor</div>
-                 <div className="font-medium text-slate-800">{extended.size.groundFloor ? `${extended.size.groundFloor.toLocaleString()} sqft` : '-'}</div>
-                 <div className="text-slate-500">Living Area</div>
-                 <div className="font-medium text-slate-800">{extended.size.living ? `${extended.size.living.toLocaleString()} sqft` : '-'}</div>
-               </div>
-             </div>
-          </div>
-        )}
       </div>
 
       {/* Collapsible Open Mortgages Section */}
@@ -582,7 +509,7 @@ const PropertyDetailPage: React.FC = () => {
                                         <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
                                             lien?.position === 1 
                                             ? 'bg-blue-50 text-blue-700 border-blue-100' 
-                                            : (lien ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-slate-100 text-slate-500 border-slate-200')
+                                            : (lien ? 'bg-sky-50 text-sky-700 border-sky-100' : 'bg-slate-100 text-slate-500 border-slate-200')
                                         }`}>
                                             {lien?.position ? `${lien.position}${getOrdinalSuffix(lien.position)} Position` : 'Primary Position (N/A)'}
                                         </span>
@@ -690,8 +617,8 @@ const PropertyDetailPage: React.FC = () => {
                                 
                                 <div className="flex items-center space-x-1 mt-1">
                                     <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide w-fit
-                                        ${item.status === 'Open' ? 'bg-emerald-100 text-emerald-800' : 
-                                        item.status === 'Sold' ? 'bg-indigo-100 text-indigo-800' :
+                                        ${item.status === 'Open' ? 'bg-blue-100 text-blue-800' : 
+                                        item.status === 'Sold' ? 'bg-emerald-100 text-emerald-800' :
                                         item.status === 'Released' ? 'bg-slate-100 text-slate-500' : 
                                         item.status === 'Foreclosed' ? 'bg-red-100 text-red-800' :
                                         'bg-yellow-100 text-yellow-800'}`}>
@@ -810,14 +737,14 @@ const PropertyDetailPage: React.FC = () => {
         <div className="p-6">
             <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center space-x-2">
-                    <FileSearch className="h-6 w-6 text-indigo-600" />
+                    <FileSearch className="h-6 w-6 text-blue-600" />
                     <h2 className="text-xl font-bold text-slate-900">UCC Lien Assistant</h2>
                 </div>
                 {!uccAnalysis ? (
                     <button 
                         onClick={handleAnalyzeUcc}
                         disabled={analyzingUcc}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2 shadow-sm"
+                        className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-70 flex items-center space-x-2 shadow-sm"
                     >
                         {analyzingUcc ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                         <span>{analyzingUcc ? 'Analyzing Records...' : 'Scan for UCC Liens'}</span>
@@ -836,13 +763,13 @@ const PropertyDetailPage: React.FC = () => {
             {uccAnalysis ? (
                 <UccAnalysisDisplay result={uccAnalysis} propertyOwner={property.owner.name} />
             ) : (
-                <div className="bg-indigo-50/50 rounded-lg border border-indigo-100 p-6 flex flex-col md:flex-row items-center md:space-x-6 text-center md:text-left">
+                <div className="bg-blue-50/50 rounded-lg border border-blue-100 p-6 flex flex-col md:flex-row items-center md:space-x-6 text-center md:text-left">
                     <div className="bg-white p-3 rounded-full shadow-sm mb-4 md:mb-0">
-                        <Search className="h-6 w-6 text-indigo-500" />
+                        <Search className="h-6 w-6 text-blue-500" />
                     </div>
                     <div>
-                        <h3 className="font-semibold text-indigo-900">Why Check for UCC Liens?</h3>
-                        <p className="text-indigo-800/80 text-sm mt-1 max-w-xl">
+                        <h3 className="font-semibold text-blue-900">Why Check for UCC Liens?</h3>
+                        <p className="text-blue-800/80 text-sm mt-1 max-w-xl">
                             Uniform Commercial Code (UCC) liens for solar panels, HVAC systems, or water filtration can cloud title and delay closing. 
                             Our AI scans transaction history for "hidden" fixture filings and guides you to the correct state registry.
                         </p>
