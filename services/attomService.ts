@@ -103,6 +103,22 @@ const setCachedResponse = (key: string, data: any) => {
     }
 };
 
+// --- HTTP Helper with Caching (AUTH + PROXY SAFE) ---
+
+const SESSION_KEY = "loan_officer_pro_session";
+
+const getAuthToken = (): string | null => {
+  const raw = localStorage.getItem(SESSION_KEY);
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed?.token || null;
+  } catch {
+    return null;
+  }
+};
+
 const fetchAttom = async (
   apiGroup: "property" | "transaction",
   endpoint: string,
@@ -121,21 +137,35 @@ const fetchAttom = async (
     );
   }
 
-const baseUrl = `${CONFIG.BACKEND.BASE_URL}${CONFIG.BACKEND.API_PREFIX}`;
-const url = new URL(`/attom/${apiGroup}${endpoint}`, baseUrl);
+  // 3) Build URL (proxy-safe)
+  // If CONFIG.BACKEND.BASE_URL is "" -> this becomes "/api/v1"
+  // If CONFIG.BACKEND.BASE_URL is "http://localhost:3001" -> becomes "http://localhost:3001/api/v1"
+  const base = `${CONFIG.BACKEND.BASE_URL}${CONFIG.BACKEND.API_PREFIX}`;
 
-  Object.keys(params).forEach((key) => {
-    if (params[key]) url.searchParams.append(key, params[key]);
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v) searchParams.append(k, v);
   });
 
+  // IMPORTANT:
+  // endpoint should be like "/expandedprofile" (NOT "/property/expandedprofile")
+  const url = `${base}/attom/${apiGroup}${endpoint}?${searchParams.toString()}`;
 
+  const token = getAuthToken();
 
-const response = await fetch(url.toString(), {
-  method: "GET",
-  headers: {
+  const headers: HeadersInit = {
     Accept: "application/json",
-  },
-});
+  };
+
+  // Attach JWT so Rails can authorize
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers,
+  });
 
   if (!response.ok) {
     if (response.status === 404) return null;
@@ -143,8 +173,11 @@ const response = await fetch(url.toString(), {
     let errorMsg = response.statusText;
     try {
       const errJson = await response.json();
-      // allow backend to return { error: "..."} or { message: "..."}
-      errorMsg = errJson.error || errJson.message || errorMsg;
+      errorMsg =
+        errJson?.error?.message ||
+        errJson?.error ||
+        errJson?.message ||
+        errorMsg;
     } catch {
       // ignore
     }
@@ -662,7 +695,7 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
 
     try {
         const promises = searchStrategies.map(params => 
-            fetchAttom("property", '/property/expandedprofile', params)
+            fetchAttom("property", '/expandedprofile', params)
                 .then(data => data?.property || [])
                 .catch(() => [])
         );
@@ -688,7 +721,7 @@ export const searchProperties = async (criteria: SearchCriteria): Promise<Proper
         // Basic profile fallback if needed
         if (mappedProperties.length === 0 && searchStrategies.length > 0) {
              const basicPromises = searchStrategies.map(params => 
-                fetchAttom("property", '/property/basicprofile', params).then(d => d?.property || []).catch(() => [])
+                fetchAttom("property", '/basicprofile', params).then(d => d?.property || []).catch(() => [])
             );
             const basicResults = await Promise.all(basicPromises);
             for (const p of basicResults.flat()) {
@@ -729,8 +762,8 @@ export const getPropertyProfile = async (id: number): Promise<Property | null> =
     // The "Open Mortgages" summary is now derived from the profile data (expandedprofile).
     // Transaction history and full mortgage history are lazy loaded.
     const [detailRes, avmRes] = await Promise.all([
-        fetchAttom("property", '/property/expandedprofile', params)
-            .catch(() => fetchAttom("property", '/property/basicprofile', params)),
+        fetchAttom("property", '/expandedprofile', params)
+            .catch(() => fetchAttom("property", '/basicprofile', params)),
         fetchAttom("property", '/attomavm/detail', params)
             .catch(() => null)
     ]);

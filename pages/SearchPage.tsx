@@ -164,10 +164,10 @@ const SearchPage: React.FC = () => {
     setShouldFetchSuggestions(false);
     setShowSuggestions(false);
   };
-
+  
   const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
+  e.preventDefault();
+  console.log("[SearchPage] handleSearch fired", { activeTab, query });
 
     // Close suggestions and disable further fetching for this search flow
     setShowSuggestions(false);

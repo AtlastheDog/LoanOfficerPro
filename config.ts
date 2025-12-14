@@ -24,20 +24,8 @@ const nodeEnv = (key: string): string | undefined => {
 
 const getEnv = (key: string): string | undefined => viteEnv(key) ?? nodeEnv(key);
 
-/**
- * Backend mode:
- * - If BASE_URL is "" (empty), the app will call relative URLs like "/api/v1/..."
- *   which works great with Vite proxy in local dev.
- * - If BASE_URL is "http://localhost:3001", the app will call Rails directly.
- */
-const RAW_BASE_URL =
-  getEnv("VITE_API_BASE_URL") ||
-  getEnv("VITE_API_URL") ||
-  getEnv("REACT_APP_API_URL") ||
-  "";
-
 // Normalize base URL:
-// - allow empty string
+// - allow empty string (proxy mode)
 // - if provided, remove trailing slash to avoid "//api/v1"
 const normalizeBaseUrl = (url: string) => {
   if (!url) return "";
@@ -50,40 +38,39 @@ const normalizePrefix = (prefix: string) => {
   return prefix.startsWith("/") ? prefix : `/${prefix}`;
 };
 
-// IMPORTANT: Frontend should not hold ATTOM keys.
-// Only allow direct ATTOM calls if you *explicitly* opt-in for local dev testing.
+// Backend mode (Rails API)
+const BACKEND_ENABLED =
+  getEnv("VITE_USE_BACKEND") === "true" || getEnv("REACT_APP_USE_BACKEND") === "true";
+
+const RAW_BASE_URL =
+  getEnv("VITE_API_BASE_URL") ||
+  getEnv("VITE_API_URL") ||
+  getEnv("REACT_APP_API_URL") ||
+  "";
+
+// IMPORTANT: for local dev with Vite proxy, leave BASE_URL as "" (empty)
+const BACKEND_BASE_URL = normalizeBaseUrl(RAW_BASE_URL);
+const BACKEND_API_PREFIX = normalizePrefix(getEnv("VITE_API_PREFIX") || "/api/v1");
+
+// This is what your api client should use:
+export const BACKEND_API_URL = `${BACKEND_BASE_URL}${BACKEND_API_PREFIX}`;
+
+// Direct ATTOM mode (local dev only; NOT recommended for prod)
 const DIRECT_ATTOM_ENABLED =
   getEnv("VITE_DIRECT_ATTOM_ENABLED") === "true" || getEnv("REACT_APP_DIRECT_ATTOM_ENABLED") === "true";
 
 export const CONFIG = {
-  /**
-   * Backend (Rails API)
-   */
   BACKEND: {
-    ENABLED: getEnv("VITE_USE_BACKEND") === "true" || getEnv("REACT_APP_USE_BACKEND") === "true",
-
-    // Default to "" (proxy mode). If you set VITE_API_BASE_URL, we’ll use it.
-    BASE_URL: normalizeBaseUrl(RAW_BASE_URL),
-
-    // Keep versioned prefix here so it’s consistent.
-    API_PREFIX: normalizePrefix(getEnv("VITE_API_PREFIX") || "/api/v1"),
-
-    // Canonical full API base used by api client
-    API_URL: "", // computed below
+    ENABLED: BACKEND_ENABLED,
+    BASE_URL: BACKEND_BASE_URL,
+    API_PREFIX: BACKEND_API_PREFIX,
   },
 
-  /**
-   * Direct external API mode (local dev only)
-   * If you keep this, NEVER enable it in production.
-   */
   DIRECT_ATTOM: {
     ENABLED: DIRECT_ATTOM_ENABLED,
     API_KEY: DIRECT_ATTOM_ENABLED ? getEnv("VITE_ATTOM_API_KEY") || "" : "",
   },
 
-  /**
-   * Frontend caching (LocalStorage)
-   */
   CACHE: {
     ENABLED: true,
     DURATION_MS: 24 * 60 * 60 * 1000,
@@ -91,14 +78,5 @@ export const CONFIG = {
   },
 } as const;
 
-// Compute API_URL once, after CONFIG exists
-// (TypeScript needs this pattern because CONFIG is const)
-(Object.assign(CONFIG.BACKEND, {
-  API_URL: `${CONFIG.BACKEND.BASE_URL}${CONFIG.BACKEND.API_PREFIX}`,
-}) as any);
-
-/**
- * Convenience helper so services don’t duplicate string concatenation.
- * Prefer using CONFIG.BACKEND.API_URL in code, but this is fine too.
- */
-export const apiBase = () => CONFIG.BACKEND.API_URL;
+// Convenience helper if you like it
+export const apiBase = () => BACKEND_API_URL;

@@ -1,6 +1,6 @@
 import { User, AuthResponse } from "../types";
 import { CONFIG } from "../config";
-import { api, clearSession } from "./api";
+import { api } from "./api";
 
 // Storage keys
 const USERS_STORAGE_KEY = "loan_officer_pro_users";
@@ -171,7 +171,7 @@ export const authService = {
     } catch {
       // Token invalid/expired/etc.
       localStorage.removeItem(CURRENT_USER_KEY);
-      clearSession();
+      localStorage.removeItem("loan_officer_pro_session");
       return null;
     }
   },
@@ -179,7 +179,7 @@ export const authService = {
   async logout(): Promise<void> {
     // Always clear client session
     localStorage.removeItem(CURRENT_USER_KEY);
-    clearSession();
+    localStorage.removeItem("loan_officer_pro_session");
 
     // Optional: call backend logout endpoint (no-op for stateless JWT unless denylist later)
     if (CONFIG.BACKEND.ENABLED) {
