@@ -3,77 +3,44 @@
 module Api
   module V1
     class BaseController < ApplicationController
-      before_action :force_json_format
+      # API controllers don't use CSRF protection.
+      # If you later add cookie-based sessions, handle CSRF in a separate HTML controller.
 
-      rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
-      rescue_from JwtService::DecodeError, with: :render_invalid_token
+      before_action :authenticate_user!
+
+      attr_reader :current_user
 
       private
 
-      # -----------------------------
-      # Request / Response handling
-      # -----------------------------
-      def force_json_format
-        request.format = :json
-      end
-
-      # -----------------------------
-      # Authentication helpers
-      # -----------------------------
+      # -----------------------------------------
+      # Authentication (JWT)
+      # -----------------------------------------
       def authenticate_user!
-        return if current_user
-        render_unauthorized("Authentication required")
-      end
+        header = request.headers["Authorization"].to_s
+        token  = header.split(" ").last
 
-      def current_user
-        return @current_user if defined?(@current_user)
+        return render_unauthorized("Missing authorization token") if token.blank?
 
-        token = bearer_token
-        return @current_user = nil if token.blank?
+        decoded = JwtService.decode(token)
 
-        payload = JwtService.decode(token)
-
-        # JwtService.decode returns string keys in our implementation
-        user_id = payload["user_id"] || payload[:user_id]
+        # JwtService.decode often returns string keys (e.g. "user_id")
+        user_id = decoded["user_id"] || decoded[:user_id]
 
         @current_user = User.find_by(id: user_id)
-      rescue JwtService::DecodeError, ActiveRecord::RecordNotFound
-        @current_user = nil
+        return render_unauthorized("Invalid token") unless @current_user
+      rescue JwtService::DecodeError => e
+        Rails.logger.warn("[auth] JWT decode failed: #{e.message}")
+        render_unauthorized("Invalid token")
       end
 
-      def bearer_token
-        header = request.headers["Authorization"].to_s
-        return nil unless header.start_with?("Bearer ")
-
-        header.split(" ", 2).last
-      end
-
-      # -----------------------------
-      # Error rendering
-      # -----------------------------
-      def render_unauthorized(message = "Unauthorized")
-        render json: { error: { code: "unauthorized", message: message } }, status: :unauthorized
-      end
-
-      def render_invalid_token(_e)
-        render json: { error: { code: "invalid_token", message: "Invalid or expired token" } }, status: :unauthorized
-      end
-
-      def render_not_found(exception)
+      def render_unauthorized(message)
         render json: {
           error: {
-            code: "not_found",
-            message: "Not found",
-            detail: exception.message
+            code: "unauthorized",
+            message: message
           }
-        }, status: :not_found
+        }, status: :unauthorized
       end
-
-      # -----------------------------
-      # FUTURE NOTES:
-      # - Add exp validation here if you add exp to JwtService
-      # - Add denylist lookup here if you implement token revocation
-      # -----------------------------
     end
   end
 end

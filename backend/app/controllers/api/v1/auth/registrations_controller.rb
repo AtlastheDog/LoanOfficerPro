@@ -3,7 +3,7 @@ module Api
     module Auth
       class RegistrationsController < Api::V1::BaseController
         # Signup is public
-        skip_before_action :authenticate_user!, only: [:create]
+        skip_before_action :authenticate_user!, only: [:create], raise: false
 
         # POST /api/v1/auth/signup
         #
