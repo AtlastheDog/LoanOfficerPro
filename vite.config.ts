@@ -19,7 +19,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         // Proxy all API calls to Rails
         "/api": {
-          target: railsTarget,
+          target: "http://localhost:3001",
           changeOrigin: true,
           secure: false,
         },

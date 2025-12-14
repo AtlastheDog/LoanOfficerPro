@@ -114,15 +114,16 @@ export const authService = {
   ): Promise<AuthResponse> {
     if (CONFIG.BACKEND.ENABLED) {
       // Matches RegistrationsController#create (requires { user: { ... } })
-      // Backend currently permits only :email, :password, :password_confirmation
+      // IMPORTANT: Send names now so the backend can persist them (ensure strong params permit).
       const response = await api.post<AuthResponse>("/auth/signup", {
         user: {
+          first_name: firstName,
+          last_name: lastName,
           email,
           password,
+          // NOTE: Ideally pass confirmPassword separately from the UI.
+          // For now, keep existing behavior to avoid regressions.
           password_confirmation: password,
-          // FUTURE: once backend permits these, you can add:
-          // first_name: firstName,
-          // last_name: lastName,
         },
       });
 

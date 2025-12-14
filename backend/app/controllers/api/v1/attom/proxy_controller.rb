@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 # backend/app/controllers/api/v1/attom/proxy_controller.rb
 module Api
   module V1
@@ -5,20 +7,25 @@ module Api
       class ProxyController < Api::V1::BaseController
         # BaseController already authenticates; no need to repeat before_action here.
 
-        # GET /api/v1/attom/:api_group/*path
-        #
-        # Examples your frontend will call:
+        # GET /api/v1/attom/property/*path
+        # Examples:
         # /api/v1/attom/property/expandedprofile?address1=...&address2=...
         # /api/v1/attom/property/basicprofile?apn=...
-        # /api/v1/attom/transaction/allevents/detail?attomId=...
-        #
-        def show
-          api_group = params[:api_group].to_s
-          path      = params[:path].to_s
+        def property
+          forward!(api_group: "property")
+        end
 
-          unless %w[property transaction].include?(api_group)
-            return render json: { error: { code: "bad_request", message: "Invalid api_group" } }, status: :bad_request
-          end
+        # GET /api/v1/attom/transaction/*path
+        # Example:
+        # /api/v1/attom/transaction/allevents/detail?attomId=...
+        def transaction
+          forward!(api_group: "transaction")
+        end
+
+        private
+
+        def forward!(api_group:)
+          path = params[:path].to_s
 
           if path.blank?
             return render json: { error: { code: "bad_request", message: "Missing endpoint path" } }, status: :bad_request
