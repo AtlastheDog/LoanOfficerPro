@@ -36,7 +36,7 @@ export const CONFIG = {
   BACKEND: {
     ENABLED: getEnv("VITE_USE_BACKEND") === "true" || getEnv("REACT_APP_USE_BACKEND") === "true",
     // Prefer a base URL, not /api/v1 baked in everywhere
-    BASE_URL: getEnv("VITE_API_BASE_URL") || getEnv("VITE_API_URL") || getEnv("REACT_APP_API_URL") || "http://localhost:3000",
+    BASE_URL: getEnv("VITE_API_BASE_URL") || getEnv("VITE_API_URL") || getEnv("REACT_APP_API_URL") || "http://localhost:3001",
     // Keep versioned prefix here so it’s consistent
     API_PREFIX: getEnv("VITE_API_PREFIX") || "/api/v1",
   },
