@@ -2,7 +2,7 @@
 import { Property, SearchCriteria, TransactionEvent, TaxRecord, AVMHistoryRecord, LienSummary, ActiveMortgage, DetailedMortgage } from '../types';
 import { authService } from './authService';
 import { CONFIG } from '../config';
-
+import { api } from "./api";
 
 // --- Constants for Address Parsing ---
 const US_STATES = new Set([
@@ -118,6 +118,51 @@ const getAuthToken = (): string | null => {
     return null;
   }
 };
+
+const fetchPropertySearch = async (params: Record<string, string>) => {
+  const cacheKey = getCacheKey("properties_search", params);
+  const cached = getCachedResponse(cacheKey);
+  if (cached) return cached;
+
+  const allowed = authService.checkAndIncrementUsage();
+  if (!allowed) {
+    throw new Error(
+      "Monthly Request Limit Exceeded. Please contact your administrator for additional credits."
+    );
+  }
+
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v) qs.append(k, v);
+  });
+
+  // IMPORTANT: see step #2 below about the endpoint path
+  const json = await api.get<any>(`/properties/search?${qs.toString()}`);
+
+  setCachedResponse(cacheKey, json);
+  return json;
+};
+
+
+const fetchPropertyPage = async (attomId: string) => {
+  const cacheKey = getCacheKey("properties_show", { attomId });
+  const cached = getCachedResponse(cacheKey);
+  if (cached) return cached;
+
+  const allowed = authService.checkAndIncrementUsage();
+  if (!allowed) {
+    throw new Error(
+      "Monthly Request Limit Exceeded. Please contact your administrator for additional credits."
+    );
+  }
+
+  // Option A endpoint
+  const json = await api.get<any>(`/v1/properties/${encodeURIComponent(attomId)}`);
+
+  setCachedResponse(cacheKey, json);
+  return json;
+};
+
 
 const fetchAttom = async (
   apiGroup: "property" | "transaction",
